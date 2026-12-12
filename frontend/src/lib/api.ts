@@ -1429,6 +1429,20 @@ export interface ArgusSummary {
   autonomy_enabled: boolean;
 }
 
+export interface ArgusChecklistItem {
+  id: string;
+  label: string;
+  category: string;
+  required: boolean;
+}
+
+export interface ArgusProjectScope {
+  mode: 'assigned' | 'all_active' | 'selected' | 'filter';
+  project_ids: string[];
+  categories: string[];
+  tags: string[];
+}
+
 export interface ArgusAgent {
   id: string;
   slug: string;
@@ -1450,6 +1464,10 @@ export interface ArgusAgent {
   status: string;
   last_run_at: number | null;
   notes: string;
+  checklist?: ArgusChecklistItem[];
+  project_scope?: ArgusProjectScope;
+  effective_checklist?: ArgusChecklistItem[];
+  last_project_cursor?: string;
 }
 
 export interface ArgusProject {
@@ -1493,6 +1511,8 @@ export interface ArgusTask {
   input_tokens: number;
   output_tokens: number;
   estimated_cost_usd: number;
+  batch_id?: string | null;
+  thinking_summary?: string | null;
   created_at: number;
   started_at: number | null;
   completed_at: number | null;
@@ -1551,7 +1571,13 @@ export function fetchArgusAgents(): Promise<ArgusAgent[]> {
   return argusRequest<{ agents: ArgusAgent[] }>('/v1/argus/agents').then((data) => data.agents);
 }
 
-export function patchArgusAgent(agentId: string, updates: Partial<ArgusAgent>): Promise<ArgusAgent> {
+export function patchArgusAgent(
+  agentId: string,
+  updates: Partial<ArgusAgent> & {
+    checklist_json?: ArgusChecklistItem[];
+    project_scope_json?: ArgusProjectScope;
+  },
+): Promise<ArgusAgent> {
   return argusRequest<ArgusAgent>(`/v1/argus/agents/${agentId}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
@@ -1614,4 +1640,132 @@ export function patchArgusSettings(
     method: 'PATCH',
     body: JSON.stringify(updates),
   });
+}
+
+export interface ArgusChecklistTemplate {
+  id: string;
+  label: string;
+  items: ArgusChecklistItem[];
+}
+
+export interface ArgusBatchEstimate {
+  agents: Array<{ id: string; slug: string; name: string; requires_approval: boolean }>;
+  projects: Array<{ id: string; slug: string; name: string; category: string; tags: string[] }>;
+  agent_count: number;
+  project_count: number;
+  matched_task_count: number;
+  task_count: number;
+  approval_gated_count: number;
+  estimated_cost_usd: number;
+  today_spend_usd: number;
+  global_daily_budget_usd: number;
+  remaining_daily_budget_usd: number;
+  truncated: boolean;
+  max_tasks: number;
+  scope: ArgusProjectScope;
+}
+
+export interface ArgusBatch {
+  id: string;
+  name: string;
+  status: string;
+  scope: ArgusProjectScope;
+  agent_ids: string[];
+  custom_checklist: ArgusChecklistItem[] | null;
+  total_tasks: number;
+  completed_tasks: number;
+  failed_tasks: number;
+  pending_approval_tasks: number;
+  skipped_tasks: number;
+  estimated_cost_usd: number;
+  actual_cost_usd: number;
+  max_concurrency: number;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+  error: string;
+  tasks?: ArgusTask[];
+  checklist_summary?: { pass: number; warn: number; fail: number; pending: number };
+  spend?: { estimated_cost_usd: number; actual_cost_usd: number };
+}
+
+export interface ArgusRunStep {
+  id: string;
+  task_id: string;
+  batch_id: string | null;
+  step_index: number;
+  phase: string;
+  title: string;
+  reasoning: string;
+  status: string;
+  duration_ms: number;
+  created_at: number;
+}
+
+export interface ArgusChecklistResult {
+  id: string;
+  task_id: string;
+  batch_id: string | null;
+  item_id: string;
+  label: string;
+  status: string;
+  evidence: string;
+  recommendation: string;
+  created_at: number;
+}
+
+export interface ArgusTaskTrace {
+  task: ArgusTask;
+  thinking_steps: ArgusRunStep[];
+  checklist_results: ArgusChecklistResult[];
+  findings: ArgusFinding[];
+}
+
+export function fetchArgusChecklistTemplates(): Promise<ArgusChecklistTemplate[]> {
+  return argusRequest<{ templates: ArgusChecklistTemplate[] }>('/v1/argus/checklist-templates').then(
+    (data) => data.templates,
+  );
+}
+
+export function estimateArgusBatch(body: {
+  agent_ids: string[];
+  scope: ArgusProjectScope;
+  max_tasks?: number;
+}): Promise<ArgusBatchEstimate> {
+  return argusRequest<ArgusBatchEstimate>('/v1/argus/batches/estimate', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function createArgusBatch(body: {
+  name?: string;
+  agent_ids: string[];
+  scope: ArgusProjectScope;
+  custom_checklist?: ArgusChecklistItem[] | null;
+  max_concurrency?: number;
+  max_tasks?: number;
+}): Promise<ArgusBatch> {
+  return argusRequest<ArgusBatch>('/v1/argus/batches', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function fetchArgusBatches(): Promise<ArgusBatch[]> {
+  return argusRequest<{ batches: ArgusBatch[] }>('/v1/argus/batches?limit=30').then(
+    (data) => data.batches,
+  );
+}
+
+export function fetchArgusBatch(batchId: string): Promise<ArgusBatch> {
+  return argusRequest<ArgusBatch>(`/v1/argus/batches/${batchId}`);
+}
+
+export function cancelArgusBatch(batchId: string): Promise<ArgusBatch> {
+  return argusRequest<ArgusBatch>(`/v1/argus/batches/${batchId}/cancel`, { method: 'POST' });
+}
+
+export function fetchArgusTrace(taskId: string): Promise<ArgusTaskTrace> {
+  return argusRequest<ArgusTaskTrace>(`/v1/argus/tasks/${taskId}/trace`);
 }
