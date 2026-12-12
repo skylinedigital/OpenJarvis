@@ -173,6 +173,7 @@ class ArgusRunner:
             ),
             Message(role=Role.USER, content=task["prompt"]),
         ]
+        messages = self._with_brain_memory(messages, agent, project, task)
         store.update_task(task_id, status="running", started_at=time.time())
         primary = agent["primary_model"] or "gemini-3.1-flash-lite"
         fallback = agent["fallback_model"] or FALLBACK_MODEL
@@ -228,7 +229,8 @@ class ArgusRunner:
             output_tokens=output_tokens,
             cost_usd=cost,
         )
-        for finding in parse_findings(output):
+        findings = parse_findings(output)
+        for finding in findings:
             store.add_finding(
                 agent_id=agent["id"],
                 project_id=project["id"] if project else task.get("project_id"),
@@ -237,8 +239,82 @@ class ArgusRunner:
                 title=finding["title"],
                 summary=finding["summary"],
             )
+        self._remember_in_brain(agent, project, finished, output, findings)
         store.record_agent_run(agent["id"], success=True)
         return finished
+
+    def _with_brain_memory(
+        self,
+        messages: list[Message],
+        agent: dict[str, Any],
+        project: dict[str, Any] | None,
+        task: dict[str, Any],
+    ) -> list[Message]:
+        """Inject a short ``<brain_memory>`` block when the vault has a hit."""
+        try:
+            from openjarvis.server.brain_store import (
+                format_brain_memory,
+                get_brain_store,
+            )
+
+            brain = get_brain_store()
+            if not brain.get_settings().get("auto_recall_argus", True):
+                return messages
+            project_name = str(project.get("name") or "") if project else ""
+            agent_name = str(agent.get("name") or "")
+            query = f"{project_name} {agent_name} {task.get('prompt') or ''}"
+            hits = brain.recall(query=query, limit=5)
+            block = format_brain_memory(hits)
+            if not block:
+                return messages
+            system = messages[0]
+            if system.role == Role.SYSTEM:
+                updated = list(messages)
+                updated[0] = Message(
+                    role=Role.SYSTEM,
+                    content=f"{system.text}\n\n{block}",
+                    name=system.name,
+                    tool_calls=system.tool_calls,
+                    tool_call_id=system.tool_call_id,
+                    metadata=dict(system.metadata),
+                )
+                return updated
+            return [Message(role=Role.SYSTEM, content=block), *messages]
+        except Exception:
+            logger.debug("Argus brain recall skipped", exc_info=True)
+            return messages
+
+    def _remember_in_brain(
+        self,
+        agent: dict[str, Any],
+        project: dict[str, Any] | None,
+        task: dict[str, Any],
+        output: str,
+        findings: list[dict[str, Any]],
+    ) -> None:
+        """Append an interlinked memory after a run, especially for P0/P1."""
+        try:
+            from openjarvis.server.brain_store import get_brain_store
+
+            brain = get_brain_store()
+            notable = [
+                item
+                for item in findings
+                if str(item.get("priority") or "").upper() in {"P0", "P1"}
+            ]
+            if not brain.get_settings().get("auto_store_argus", True) and not notable:
+                return
+            store_all = brain.get_settings().get("auto_store_argus", True)
+            brain.record_argus_memory(
+                project_name=str(project.get("name") or "") if project else "",
+                agent_name=str(agent.get("name") or ""),
+                prompt=_scrub_secrets(str(task.get("prompt") or "")),
+                output=_scrub_secrets(output),
+                findings=findings if store_all else notable,
+                task_id=str(task.get("id") or ""),
+            )
+        except Exception:
+            logger.debug("Argus brain memory skipped", exc_info=True)
 
     async def complete_with_fallback(
         self,
@@ -655,6 +731,11 @@ def _is_provider_failure(exc: BaseException) -> bool:
     except ImportError:  # pragma: no cover
         return False
     return isinstance(exc, httpx.HTTPError)
+
+
+def _scrub_secrets(text: str) -> str:
+    """Redact credential-shaped fragments before they land in the vault."""
+    return _SECRET_RE.sub(lambda match: f"{match.group(1)}***", text or "")
 
 
 def _safe_error(exc: BaseException) -> str:
