@@ -11,6 +11,7 @@ import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { ArgusPage } from './pages/ArgusPage';
 import { BrainPage } from './pages/BrainPage';
+import { NeuralPage } from './pages/NeuralPage';
 import { StennoPage } from './pages/StennoPage';
 import { LoginPage } from './pages/LoginPage';
 import { CommandPalette } from './components/CommandPalette';
@@ -175,7 +176,7 @@ function Shell() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        if (location.pathname === '/brain') return;
+        if (location.pathname === '/brain' || location.pathname === '/neural') return;
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
       }
@@ -222,6 +223,7 @@ export default function App() {
             <Route path="argus" element={<ArgusPage />} />
             <Route path="meetings" element={<StennoPage />} />
             <Route path="brain" element={<BrainPage />} />
+            <Route path="neural" element={<NeuralPage />} />
             <Route path="logs" element={<LogsPage />} />
           </Route>
         </Route>

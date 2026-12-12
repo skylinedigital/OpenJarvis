@@ -64,6 +64,8 @@ DEFAULT_SETTINGS: dict[str, tuple[Any, str]] = {
 }
 
 _OPEN_TASK_STATUSES = ("queued", "pending_approval", "running")
+_FINDING_PRIORITIES = ("P0", "P1", "P2")
+_FINDING_STATUSES = ("open", "acknowledged", "resolved", "dismissed")
 _TASK_STATUSES = (
     "queued",
     "pending_approval",
@@ -71,9 +73,27 @@ _TASK_STATUSES = (
     "completed",
     "failed",
     "cancelled",
+    "skipped",
 )
-_FINDING_PRIORITIES = ("P0", "P1", "P2")
-_FINDING_STATUSES = ("open", "acknowledged", "resolved", "dismissed")
+_BATCH_STATUSES = (
+    "queued",
+    "running",
+    "completed",
+    "partial",
+    "stopped_budget",
+    "failed",
+    "cancelled",
+)
+_SCOPE_MODES = ("assigned", "all_active", "selected", "filter")
+_CHECK_STATUSES = ("pass", "warn", "fail", "pending")
+_STEP_PHASES = ("plan", "checklist", "verify", "synthesize", "findings")
+_STEP_STATUSES = ("completed", "warn", "failed", "skipped")
+_DEFAULT_SCOPE: dict[str, Any] = {
+    "mode": "assigned",
+    "project_ids": [],
+    "categories": [],
+    "tags": [],
+}
 
 _store_lock = threading.Lock()
 _store: ArgusStore | None = None
@@ -271,6 +291,9 @@ class ArgusStore:
                 notes TEXT NOT NULL DEFAULT '',
                 metadata_json TEXT NOT NULL DEFAULT '{}',
                 runtime_config_json TEXT NOT NULL DEFAULT '{}',
+                checklist_json TEXT NOT NULL DEFAULT '[]',
+                project_scope_json TEXT NOT NULL DEFAULT '{}',
+                last_project_cursor TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL
             );
@@ -317,6 +340,8 @@ class ArgusStore:
                 input_tokens INTEGER NOT NULL DEFAULT 0,
                 output_tokens INTEGER NOT NULL DEFAULT 0,
                 estimated_cost_usd REAL NOT NULL DEFAULT 0,
+                batch_id TEXT,
+                thinking_summary TEXT,
                 created_at REAL NOT NULL,
                 started_at REAL,
                 completed_at REAL
@@ -354,6 +379,52 @@ class ArgusStore:
                 created_at REAL NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS argus_batches (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'queued',
+                scope_json TEXT NOT NULL DEFAULT '{}',
+                agent_ids_json TEXT NOT NULL DEFAULT '[]',
+                custom_checklist_json TEXT,
+                total_tasks INTEGER NOT NULL DEFAULT 0,
+                completed_tasks INTEGER NOT NULL DEFAULT 0,
+                failed_tasks INTEGER NOT NULL DEFAULT 0,
+                pending_approval_tasks INTEGER NOT NULL DEFAULT 0,
+                skipped_tasks INTEGER NOT NULL DEFAULT 0,
+                estimated_cost_usd REAL NOT NULL DEFAULT 0,
+                actual_cost_usd REAL NOT NULL DEFAULT 0,
+                max_concurrency INTEGER NOT NULL DEFAULT 2,
+                created_at REAL NOT NULL,
+                started_at REAL,
+                completed_at REAL,
+                error TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS argus_run_steps (
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                batch_id TEXT,
+                step_index INTEGER NOT NULL DEFAULT 0,
+                phase TEXT NOT NULL DEFAULT 'plan',
+                title TEXT NOT NULL DEFAULT '',
+                reasoning TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'completed',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS argus_checklist_results (
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                batch_id TEXT,
+                item_id TEXT NOT NULL DEFAULT '',
+                label TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                evidence TEXT NOT NULL DEFAULT '',
+                recommendation TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_argus_tasks_agent
                 ON argus_tasks(agent_id, status);
             CREATE INDEX IF NOT EXISTS idx_argus_findings_status
@@ -362,9 +433,50 @@ class ArgusStore:
                 ON argus_spend_log(created_at);
             CREATE INDEX IF NOT EXISTS idx_argus_spend_agent
                 ON argus_spend_log(agent_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_argus_batches_created
+                ON argus_batches(created_at);
+            CREATE INDEX IF NOT EXISTS idx_argus_run_steps_task
+                ON argus_run_steps(task_id, step_index);
+            CREATE INDEX IF NOT EXISTS idx_argus_checklist_task
+                ON argus_checklist_results(task_id);
+            CREATE INDEX IF NOT EXISTS idx_argus_checklist_batch
+                ON argus_checklist_results(batch_id);
             """
         )
+        self._migrate_columns()
         self._conn.commit()
+
+    def _migrate_columns(self) -> None:
+        """Add columns introduced after the first Argus schema.
+
+        ``CREATE TABLE IF NOT EXISTS`` does not alter an existing table, so
+        upgrades add the new columns with a constant default and then index
+        them. Running this twice is a no-op.
+        """
+        additions = {
+            "argus_agents": {
+                "checklist_json": "TEXT NOT NULL DEFAULT '[]'",
+                "project_scope_json": "TEXT NOT NULL DEFAULT '{}'",
+                "last_project_cursor": "TEXT NOT NULL DEFAULT ''",
+            },
+            "argus_tasks": {
+                "batch_id": "TEXT",
+                "thinking_summary": "TEXT",
+            },
+        }
+        for table, columns in additions.items():
+            present = {
+                str(row[1]) for row in self._conn.execute(f"PRAGMA table_info({table})")
+            }
+            for name, ddl in columns.items():
+                if name not in present:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+        self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_argus_tasks_batch
+                ON argus_tasks(batch_id)
+            """
+        )
 
     def _ensure_default_settings(self) -> None:
         now = time.time()
@@ -587,6 +699,9 @@ class ArgusStore:
             "notes": _text_field(data, "notes", existing, "notes"),
             "metadata_json": _dump_json(metadata, "{}"),
             "runtime_config_json": runtime_json,
+            "checklist_json": _stored_checklist(data, existing),
+            "project_scope_json": _stored_scope(data, existing),
+            "last_project_cursor": _stored_cursor(data, existing),
             "created_at": created if created is not None else now,
             "updated_at": updated if updated is not None else now,
         }
@@ -1013,9 +1128,16 @@ class ArgusStore:
         sets: list[str] = []
         values: list[Any] = []
         for key, value in updates.items():
-            if key not in allowed:
+            column = key
+            if key in {"checklist", "checklist_json"}:
+                column = "checklist_json"
+                value = json.dumps(normalize_checklist(value))
+            elif key in {"project_scope", "project_scope_json"}:
+                column = "project_scope_json"
+                value = json.dumps(normalize_scope(value))
+            elif key not in allowed:
                 continue
-            if key in {"requires_approval", "is_enabled"}:
+            elif key in {"requires_approval", "is_enabled"}:
                 value = int(_as_bool(value))
             elif key in {"default_interval_ms", "consecutive_failure_limit"}:
                 value = _as_int(value, int(current[key]))
@@ -1023,9 +1145,7 @@ class ArgusStore:
                 value = max(0.0, _as_float(value, float(current[key])))
             elif value is None:
                 value = ""
-            else:
-                value = value
-            sets.append(f"{key} = ?")
+            sets.append(f"{column} = ?")
             values.append(value)
         enabling = "is_enabled" in updates and _as_bool(updates.get("is_enabled"))
         if enabling:
@@ -1103,6 +1223,85 @@ class ArgusStore:
                 (now, now, agent_id),
             )
             self._conn.commit()
+
+    def note_scheduled_project(
+        self,
+        agent_id: str,
+        project_id: str,
+        when: float | None = None,
+    ) -> None:
+        """Record the venture a scheduled tick just chose, and the run time."""
+        now = time.time() if when is None else when
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE argus_agents
+                SET last_run_at = ?, last_project_cursor = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, project_id, now, agent_id),
+            )
+            self._conn.commit()
+
+    def assigned_projects(self, agent_id: str) -> list[dict[str, Any]]:
+        """Active ventures assigned to an agent, highest priority first."""
+        agent = self.get_agent(agent_id)
+        if agent is None:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT p.*
+                FROM argus_assignments a
+                JOIN argus_projects p ON p.id = a.project_id
+                WHERE a.agent_id = ? AND a.is_active = 1 AND p.is_active = 1
+                ORDER BY a.priority DESC, a.created_at ASC, p.name ASC
+                """,
+                (agent["id"],),
+            ).fetchall()
+        return [_project_from_row(row) for row in rows]
+
+    def resolve_scope(
+        self,
+        scope: dict[str, Any] | None,
+        *,
+        agent_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Resolve a project scope to active ventures.
+
+        ``assigned`` uses one agent's active assignments. ``all_active`` is
+        every active venture. ``selected`` keeps the requested ids.
+        ``filter`` keeps ventures whose category and tags match.
+        """
+        parsed = normalize_scope(scope or _DEFAULT_SCOPE)
+        mode = parsed["mode"]
+        if mode == "assigned":
+            if not agent_id:
+                return []
+            return self.assigned_projects(agent_id)
+        active = [project for project in self.list_projects() if project["is_active"]]
+        if mode == "all_active":
+            return active
+        if mode == "selected":
+            wanted = set(parsed["project_ids"])
+            return [
+                project
+                for project in active
+                if project["id"] in wanted or project["slug"] in wanted
+            ]
+        categories = {item.lower() for item in parsed["categories"]}
+        tags = {item.lower() for item in parsed["tags"]}
+        if not categories and not tags:
+            return []
+        matched: list[dict[str, Any]] = []
+        for project in active:
+            category = str(project.get("category") or "").lower()
+            project_tags = {str(tag).lower() for tag in (project.get("tags") or [])}
+            category_ok = not categories or category in categories
+            tag_ok = not tags or bool(project_tags & tags)
+            if category_ok and tag_ok:
+                matched.append(project)
+        return matched
 
     def list_projects(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -1253,6 +1452,7 @@ class ArgusStore:
         prompt: str,
         status: str,
         requires_approval: bool,
+        batch_id: str | None = None,
     ) -> dict[str, Any]:
         if status not in _TASK_STATUSES:
             raise ValueError(f"unsupported task status: {status}")
@@ -1268,8 +1468,12 @@ class ArgusStore:
                     id, agent_id, project_id, prompt, status, requires_approval,
                     model_used, provider_used, fallback_used, output_text,
                     error_text, input_tokens, output_tokens, estimated_cost_usd,
+                    batch_id, thinking_summary,
                     created_at, started_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', '', 0, 0, 0, ?, NULL, NULL)
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, '', '', 0, '', '', 0, 0, 0,
+                    ?, NULL, ?, NULL, NULL
+                )
                 """,
                 (
                     task_id,
@@ -1278,6 +1482,7 @@ class ArgusStore:
                     prompt,
                     status,
                     int(requires_approval),
+                    batch_id,
                     now,
                 ),
             )
@@ -1300,6 +1505,7 @@ class ArgusStore:
         *,
         status: str | None = None,
         agent_id: str | None = None,
+        batch_id: str | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -1311,6 +1517,9 @@ class ArgusStore:
             agent = self.get_agent(agent_id)
             clauses.append("agent_id = ?")
             params.append(agent["id"] if agent else agent_id)
+        if batch_id:
+            clauses.append("batch_id = ?")
+            params.append(batch_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 500)))
         with self._lock:
@@ -1342,6 +1551,8 @@ class ArgusStore:
             "started_at",
             "completed_at",
             "prompt",
+            "thinking_summary",
+            "batch_id",
         }
         sets: list[str] = []
         values: list[Any] = []
@@ -1437,6 +1648,7 @@ class ArgusStore:
         priority: str | None = None,
         agent_id: str | None = None,
         project_id: str | None = None,
+        task_id: str | None = None,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
@@ -1447,6 +1659,9 @@ class ArgusStore:
         if priority:
             clauses.append("priority = ?")
             params.append(priority)
+        if task_id:
+            clauses.append("task_id = ?")
+            params.append(task_id)
         if agent_id:
             agent = self.get_agent(agent_id)
             clauses.append("agent_id = ?")
@@ -1572,6 +1787,303 @@ class ArgusStore:
                 ).fetchone()
         return float(row["total"]) if row else 0.0
 
+    def create_batch(
+        self,
+        *,
+        name: str,
+        scope: dict[str, Any],
+        agent_ids: list[str],
+        custom_checklist: list[dict[str, Any]] | None,
+        total_tasks: int,
+        estimated_cost_usd: float,
+        max_concurrency: int,
+    ) -> dict[str, Any]:
+        now = time.time()
+        batch_id = _new_id()
+        checklist_json = (
+            None
+            if custom_checklist is None
+            else json.dumps(normalize_checklist(custom_checklist))
+        )
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO argus_batches (
+                    id, name, status, scope_json, agent_ids_json,
+                    custom_checklist_json, total_tasks, completed_tasks,
+                    failed_tasks, pending_approval_tasks, skipped_tasks,
+                    estimated_cost_usd, actual_cost_usd, max_concurrency,
+                    created_at, started_at, completed_at, error
+                ) VALUES (
+                    ?, ?, 'queued', ?, ?, ?, ?, 0, 0, 0, 0, ?, 0, ?, ?, NULL, NULL, ''
+                )
+                """,
+                (
+                    batch_id,
+                    name.strip() or "Argus batch",
+                    json.dumps(normalize_scope(scope)),
+                    json.dumps(agent_ids),
+                    checklist_json,
+                    int(total_tasks),
+                    float(estimated_cost_usd),
+                    int(max_concurrency),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        created = self.get_batch(batch_id)
+        if created is None:  # pragma: no cover
+            raise RuntimeError("batch missing after insert")
+        return created
+
+    def get_batch(self, batch_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM argus_batches WHERE id = ?",
+                (batch_id,),
+            ).fetchone()
+        return _batch_from_row(row) if row else None
+
+    def list_batches(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM argus_batches
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        return [_batch_from_row(row) for row in rows]
+
+    def update_batch(self, batch_id: str, **fields: Any) -> dict[str, Any]:
+        current = self.get_batch(batch_id)
+        if current is None:
+            raise KeyError(batch_id)
+        allowed = {
+            "status",
+            "total_tasks",
+            "completed_tasks",
+            "failed_tasks",
+            "pending_approval_tasks",
+            "skipped_tasks",
+            "estimated_cost_usd",
+            "actual_cost_usd",
+            "started_at",
+            "completed_at",
+            "error",
+        }
+        sets: list[str] = []
+        values: list[Any] = []
+        for key, value in fields.items():
+            if key not in allowed:
+                continue
+            if key == "status" and value not in _BATCH_STATUSES:
+                raise ValueError(f"unsupported batch status: {value}")
+            sets.append(f"{key} = ?")
+            values.append(value)
+        if sets:
+            values.append(batch_id)
+            with self._lock:
+                self._conn.execute(
+                    f"UPDATE argus_batches SET {', '.join(sets)} WHERE id = ?",
+                    tuple(values),
+                )
+                self._conn.commit()
+        updated = self.get_batch(batch_id)
+        if updated is None:  # pragma: no cover
+            raise KeyError(batch_id)
+        return updated
+
+    def recount_batch(
+        self,
+        batch_id: str,
+        *,
+        status: str | None = None,
+        error: str | None = None,
+        completed_at: float | None = None,
+    ) -> dict[str, Any]:
+        """Recompute batch counters from the tasks that belong to it."""
+        if self.get_batch(batch_id) is None:
+            raise KeyError(batch_id)
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT status, estimated_cost_usd
+                FROM argus_tasks
+                WHERE batch_id = ?
+                """,
+                (batch_id,),
+            ).fetchall()
+            counts = {
+                "completed": 0,
+                "failed": 0,
+                "pending_approval": 0,
+                "skipped": 0,
+            }
+            actual = 0.0
+            for row in rows:
+                name = str(row["status"])
+                if name in counts:
+                    counts[name] += 1
+                if name == "completed":
+                    actual += float(row["estimated_cost_usd"] or 0)
+            assignments = [
+                "total_tasks = ?",
+                "completed_tasks = ?",
+                "failed_tasks = ?",
+                "pending_approval_tasks = ?",
+                "skipped_tasks = ?",
+                "actual_cost_usd = ?",
+            ]
+            params: list[Any] = [
+                len(rows),
+                counts["completed"],
+                counts["failed"],
+                counts["pending_approval"],
+                counts["skipped"],
+                actual,
+            ]
+            if status is not None:
+                if status not in _BATCH_STATUSES:
+                    raise ValueError(f"unsupported batch status: {status}")
+                assignments.append("status = ?")
+                params.append(status)
+            if error is not None:
+                assignments.append("error = ?")
+                params.append(error)
+            if completed_at is not None:
+                assignments.append("completed_at = ?")
+                params.append(completed_at)
+            params.append(batch_id)
+            self._conn.execute(
+                f"UPDATE argus_batches SET {', '.join(assignments)} WHERE id = ?",
+                tuple(params),
+            )
+            self._conn.commit()
+        updated = self.get_batch(batch_id)
+        if updated is None:  # pragma: no cover
+            raise KeyError(batch_id)
+        return updated
+
+    def replace_task_trace(
+        self,
+        task_id: str,
+        *,
+        batch_id: str | None,
+        steps: list[dict[str, Any]],
+        checklist: list[dict[str, Any]],
+        thinking_summary: str,
+    ) -> None:
+        """Replace the thinking trace and checklist rows for one task."""
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM argus_run_steps WHERE task_id = ?",
+                (task_id,),
+            )
+            self._conn.execute(
+                "DELETE FROM argus_checklist_results WHERE task_id = ?",
+                (task_id,),
+            )
+            for index, step in enumerate(steps):
+                phase = str(step.get("phase") or "plan")
+                if phase not in _STEP_PHASES:
+                    phase = "verify"
+                status = str(step.get("status") or "completed")
+                if status not in _STEP_STATUSES:
+                    status = "completed"
+                self._conn.execute(
+                    """
+                    INSERT INTO argus_run_steps (
+                        id, task_id, batch_id, step_index, phase, title,
+                        reasoning, status, duration_ms, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        _new_id(),
+                        task_id,
+                        batch_id,
+                        index,
+                        phase,
+                        str(step.get("title") or "")[:200],
+                        str(step.get("reasoning") or "")[:4000],
+                        status,
+                        max(0, _as_int(step.get("duration_ms"), 0)),
+                        now,
+                    ),
+                )
+            for item in checklist:
+                status = str(item.get("status") or "pending")
+                if status not in _CHECK_STATUSES:
+                    status = "pending"
+                self._conn.execute(
+                    """
+                    INSERT INTO argus_checklist_results (
+                        id, task_id, batch_id, item_id, label, status,
+                        evidence, recommendation, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        _new_id(),
+                        task_id,
+                        batch_id,
+                        str(item.get("item_id") or "")[:80],
+                        str(item.get("label") or "")[:200],
+                        status,
+                        str(item.get("evidence") or "")[:2000],
+                        str(item.get("recommendation") or "")[:2000],
+                        now,
+                    ),
+                )
+            self._conn.execute(
+                "UPDATE argus_tasks SET thinking_summary = ? WHERE id = ?",
+                (thinking_summary[:4000], task_id),
+            )
+            self._conn.commit()
+
+    def list_run_steps(self, task_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM argus_run_steps
+                WHERE task_id = ?
+                ORDER BY step_index ASC, created_at ASC
+                """,
+                (task_id,),
+            ).fetchall()
+        return [_step_from_row(row) for row in rows]
+
+    def list_checklist_results(self, task_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM argus_checklist_results
+                WHERE task_id = ?
+                ORDER BY created_at ASC
+                """,
+                (task_id,),
+            ).fetchall()
+        return [_checklist_from_row(row) for row in rows]
+
+    def checklist_summary(self, batch_id: str) -> dict[str, int]:
+        counts = {status: 0 for status in _CHECK_STATUSES}
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT status, COUNT(*) AS n
+                FROM argus_checklist_results
+                WHERE batch_id = ?
+                GROUP BY status
+                """,
+                (batch_id,),
+            ).fetchall()
+        for row in rows:
+            status = str(row["status"])
+            if status in counts:
+                counts[status] = int(row["n"])
+        return counts
+
     def summary(self, now: float | None = None) -> dict[str, Any]:
         settings = self.settings_map()
         day = start_of_utc_day(now)
@@ -1622,6 +2134,145 @@ class ArgusStore:
             "autonomy_enabled": _as_bool(settings.get("autonomy_enabled"), False),
         }
 
+    def count_rows(self) -> dict[str, int]:
+        """Live table counts for the portfolio store."""
+        queries = {
+            "agents": "SELECT COUNT(*) AS n FROM argus_agents",
+            "projects": "SELECT COUNT(*) AS n FROM argus_projects",
+            "assignments": "SELECT COUNT(*) AS n FROM argus_assignments",
+            "tasks": "SELECT COUNT(*) AS n FROM argus_tasks",
+        }
+        with self._lock:
+            return {
+                key: int(self._conn.execute(sql).fetchone()["n"])
+                for key, sql in queries.items()
+            }
+
+
+def normalize_checklist(value: Any) -> list[dict[str, Any]]:
+    """Coerce a checklist into ``{id, label, category, required}`` items."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return []
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError("checklist must be a JSON list") from exc
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("checklist must be a list")
+    cleaned: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if isinstance(item, str):
+            item = {"label": item}
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        if not label:
+            continue
+        item_id = str(item.get("id") or f"c{index + 1}").strip() or f"c{index + 1}"
+        cleaned.append(
+            {
+                "id": item_id[:80],
+                "label": label[:200],
+                "category": str(item.get("category") or "general").strip()[:80]
+                or "general",
+                "required": _as_bool(item.get("required", True), True),
+            }
+        )
+    return cleaned
+
+
+def normalize_scope(value: Any) -> dict[str, Any]:
+    """Coerce a project scope object into the four supported modes."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return dict(_DEFAULT_SCOPE)
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError("project scope must be a JSON object") from exc
+    if value is None or value == {}:
+        return dict(_DEFAULT_SCOPE)
+    if not isinstance(value, dict):
+        raise ValueError("project scope must be an object")
+    mode = str(value.get("mode") or "assigned").strip()
+    if mode not in _SCOPE_MODES:
+        raise ValueError(f"unsupported scope mode: {mode}")
+
+    def _strings(key: str) -> list[str]:
+        raw = value.get(key) or []
+        if isinstance(raw, str):
+            raw = [raw]
+        if not isinstance(raw, list):
+            return []
+        cleaned: list[str] = []
+        for item in raw:
+            text = str(item).strip()
+            if text and text not in cleaned:
+                cleaned.append(text[:120])
+        return cleaned
+
+    return {
+        "mode": mode,
+        "project_ids": _strings("project_ids"),
+        "categories": _strings("categories"),
+        "tags": _strings("tags"),
+    }
+
+
+def _stored_checklist(data: dict[str, Any], existing: sqlite3.Row | None) -> str:
+    if "checklist" in data or "checklist_json" in data:
+        raw = data["checklist"] if "checklist" in data else data.get("checklist_json")
+        return json.dumps(normalize_checklist(raw))
+    if existing is not None and "checklist_json" in existing.keys():
+        return str(existing["checklist_json"] or "[]")
+    return "[]"
+
+
+def _stored_scope(data: dict[str, Any], existing: sqlite3.Row | None) -> str:
+    if "project_scope" in data or "project_scope_json" in data:
+        raw = (
+            data["project_scope"]
+            if "project_scope" in data
+            else data.get("project_scope_json")
+        )
+        return json.dumps(normalize_scope(raw))
+    if existing is not None and "project_scope_json" in existing.keys():
+        stored = str(existing["project_scope_json"] or "")
+        if stored.strip():
+            return stored
+    return json.dumps(_DEFAULT_SCOPE)
+
+
+def _stored_cursor(data: dict[str, Any], existing: sqlite3.Row | None) -> str:
+    if data.get("last_project_cursor"):
+        return str(data["last_project_cursor"])
+    if existing is not None and "last_project_cursor" in existing.keys():
+        return str(existing["last_project_cursor"] or "")
+    return ""
+
+
+def _checklist_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _scope_or_default(value: Any) -> dict[str, Any]:
+    try:
+        return normalize_scope(value if isinstance(value, dict) else {})
+    except ValueError:
+        return dict(_DEFAULT_SCOPE)
+
+
+def _row_get(row: sqlite3.Row, key: str, default: Any) -> Any:
+    if key not in row.keys():
+        return default
+    value = row[key]
+    return default if value is None else value
+
 
 def _text_field(
     data: dict[str, Any],
@@ -1667,6 +2318,13 @@ def _agent_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "notes": row["notes"] or "",
         "metadata": _load_json(row["metadata_json"], {}),
         "runtime_config": _load_json(row["runtime_config_json"], {}),
+        "checklist": _checklist_list(
+            _load_json(_row_get(row, "checklist_json", "[]"), [])
+        ),
+        "project_scope": _scope_or_default(
+            _load_json(_row_get(row, "project_scope_json", "{}"), {})
+        ),
+        "last_project_cursor": str(_row_get(row, "last_project_cursor", "") or ""),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1726,6 +2384,8 @@ def _task_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "input_tokens": int(row["input_tokens"] or 0),
         "output_tokens": int(row["output_tokens"] or 0),
         "estimated_cost_usd": float(row["estimated_cost_usd"] or 0),
+        "batch_id": _row_get(row, "batch_id", None),
+        "thinking_summary": _row_get(row, "thinking_summary", None),
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "completed_at": row["completed_at"],
@@ -1744,6 +2404,59 @@ def _finding_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+    }
+
+
+def _batch_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    custom = row["custom_checklist_json"]
+    return {
+        "id": row["id"],
+        "name": row["name"] or "",
+        "status": row["status"],
+        "scope": normalize_scope(_load_json(row["scope_json"], {})),
+        "agent_ids": _load_json(row["agent_ids_json"], []),
+        "custom_checklist": (None if custom is None else _load_json(custom, [])),
+        "total_tasks": int(row["total_tasks"] or 0),
+        "completed_tasks": int(row["completed_tasks"] or 0),
+        "failed_tasks": int(row["failed_tasks"] or 0),
+        "pending_approval_tasks": int(row["pending_approval_tasks"] or 0),
+        "skipped_tasks": int(row["skipped_tasks"] or 0),
+        "estimated_cost_usd": float(row["estimated_cost_usd"] or 0),
+        "actual_cost_usd": float(row["actual_cost_usd"] or 0),
+        "max_concurrency": int(row["max_concurrency"] or 1),
+        "created_at": row["created_at"],
+        "started_at": row["started_at"],
+        "completed_at": row["completed_at"],
+        "error": row["error"] or "",
+    }
+
+
+def _step_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "task_id": row["task_id"],
+        "batch_id": row["batch_id"],
+        "step_index": int(row["step_index"] or 0),
+        "phase": row["phase"],
+        "title": row["title"] or "",
+        "reasoning": row["reasoning"] or "",
+        "status": row["status"],
+        "duration_ms": int(row["duration_ms"] or 0),
+        "created_at": row["created_at"],
+    }
+
+
+def _checklist_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "task_id": row["task_id"],
+        "batch_id": row["batch_id"],
+        "item_id": row["item_id"] or "",
+        "label": row["label"] or "",
+        "status": row["status"],
+        "evidence": row["evidence"] or "",
+        "recommendation": row["recommendation"] or "",
+        "created_at": row["created_at"],
     }
 
 

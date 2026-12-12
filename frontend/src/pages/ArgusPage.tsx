@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { SaveToBrainButton } from '../components/Brain/SaveToBrainButton';
 import {
@@ -19,6 +19,12 @@ import {
   fetchArgusProjects,
   fetchArgusSummary,
   fetchArgusTasks,
+  fetchArgusBatches,
+  fetchArgusChecklistTemplates,
+  fetchArgusTrace,
+  estimateArgusBatch,
+  createArgusBatch,
+  cancelArgusBatch,
   patchArgusAgent,
   patchArgusFinding,
   patchArgusSettings,
@@ -27,13 +33,22 @@ import {
 import type {
   ArgusAgent,
   ArgusAssignment,
+  ArgusBatch,
+  ArgusBatchEstimate,
+  ArgusChecklistTemplate,
   ArgusFinding,
   ArgusProject,
+  ArgusProjectScope,
   ArgusSummary,
   ArgusTask,
+  ArgusTaskTrace,
 } from '../lib/api';
+import { AgentSettingsDrawer } from '../components/argus/AgentSettingsDrawer';
+import { BatchBoard } from '../components/argus/BatchBoard';
+import { BatchLauncher } from '../components/argus/BatchLauncher';
+import { ThinkingInspector } from '../components/argus/ThinkingInspector';
 
-type TabId = 'agents' | 'findings' | 'tasks' | 'ventures';
+type TabId = 'agents' | 'batches' | 'findings' | 'tasks' | 'ventures';
 
 const EMPTY_SUMMARY: ArgusSummary = {
   agents: 0,
@@ -48,6 +63,7 @@ const EMPTY_SUMMARY: ArgusSummary = {
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'agents', label: 'Agents' },
+  { id: 'batches', label: 'Batches' },
   { id: 'findings', label: 'Findings' },
   { id: 'tasks', label: 'Approvals & Tasks' },
   { id: 'ventures', label: 'Ventures' },
@@ -170,23 +186,42 @@ export function ArgusPage() {
   const [ventureQuery, setVentureQuery] = useState('');
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [runTargets, setRunTargets] = useState<Record<string, string>>({});
+  const [batches, setBatches] = useState<ArgusBatch[]>([]);
+  const [templates, setTemplates] = useState<ArgusChecklistTemplate[]>([]);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [estimate, setEstimate] = useState<ArgusBatchEstimate | null>(null);
+  const [settingsAgentId, setSettingsAgentId] = useState<string | null>(null);
+  const [trace, setTrace] = useState<ArgusTaskTrace | null>(null);
+  const estimateTimer = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
-    const [nextSummary, nextAgents, nextProjects, nextAssignments, nextFindings, nextTasks] =
-      await Promise.all([
-        fetchArgusSummary(),
-        fetchArgusAgents(),
-        fetchArgusProjects(),
-        fetchArgusAssignments(),
-        fetchArgusFindings(),
-        fetchArgusTasks(),
-      ]);
+    const [
+      nextSummary,
+      nextAgents,
+      nextProjects,
+      nextAssignments,
+      nextFindings,
+      nextTasks,
+      nextBatches,
+      nextTemplates,
+    ] = await Promise.all([
+      fetchArgusSummary(),
+      fetchArgusAgents(),
+      fetchArgusProjects(),
+      fetchArgusAssignments(),
+      fetchArgusFindings(),
+      fetchArgusTasks(),
+      fetchArgusBatches(),
+      fetchArgusChecklistTemplates(),
+    ]);
     setSummary(nextSummary);
     setAgents(nextAgents);
     setProjects(nextProjects);
     setAssignments(nextAssignments);
     setFindings(nextFindings);
     setTasks(nextTasks);
+    setBatches(nextBatches);
+    setTemplates(nextTemplates);
   }, []);
 
   useEffect(() => {
@@ -207,6 +242,37 @@ export function ArgusPage() {
     };
   }, [refresh]);
 
+  useEffect(() => {
+    const live = batches.some((batch) => batch.status === 'queued' || batch.status === 'running');
+    if (!live) return undefined;
+    const timer = window.setInterval(() => {
+      void refresh().catch(() => undefined);
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [batches, refresh]);
+
+  const requestEstimate = useCallback((agentIds: string[], scope: ArgusProjectScope) => {
+    if (estimateTimer.current) window.clearTimeout(estimateTimer.current);
+    if (agentIds.length === 0) {
+      setEstimate(null);
+      return;
+    }
+    estimateTimer.current = window.setTimeout(() => {
+      void estimateArgusBatch({ agent_ids: agentIds, scope })
+        .then(setEstimate)
+        .catch(() => undefined);
+    }, 200);
+  }, []);
+
+  const openTrace = (taskId: string) => {
+    setSelectedTask(taskId);
+    void fetchArgusTrace(taskId)
+      .then(setTrace)
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Unable to load the trace');
+      });
+  };
+
   const run = async (label: string, action: () => Promise<unknown>) => {
     setBusy(true);
     try {
@@ -222,6 +288,8 @@ export function ArgusPage() {
       setBusy(false);
     }
   };
+
+  const settingsAgent = agents.find((agent) => agent.id === settingsAgentId) ?? null;
 
   const projectsByAgent = useMemo(() => {
     const map = new Map<string, ArgusAssignment[]>();
@@ -270,7 +338,17 @@ export function ArgusPage() {
               Import, schedule, and approve portfolio agents. Scheduled work stays off until you turn autonomy on.
             </p>
           </div>
-          {loading && <Loader2 size={16} className="animate-spin" style={{ color: 'var(--color-text-tertiary)' }} />}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLauncherOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{ background: 'var(--color-accent)', color: 'white' }}
+            >
+              <Play size={12} /> Run batch
+            </button>
+            {loading && <Loader2 size={16} className="animate-spin" style={{ color: 'var(--color-text-tertiary)' }} />}
+          </div>
         </header>
 
         {error && (
@@ -363,6 +441,14 @@ export function ArgusPage() {
                           Human-gated
                         </span>
                       )}
+                      <button
+                        type="button"
+                        className="text-xs px-2 py-1 rounded-lg cursor-pointer"
+                        style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+                        onClick={() => setSettingsAgentId(agent.id)}
+                      >
+                        Checklist & scope
+                      </button>
                       <button
                         type="button"
                         className="text-xs px-2 py-1 rounded-lg cursor-pointer"
@@ -466,6 +552,17 @@ export function ArgusPage() {
           </div>
         )}
 
+        {tab === 'batches' && (
+          <BatchBoard
+            batches={batches}
+            busy={busy}
+            onCancel={(batchId) => {
+              void run('Batch cancelled', () => cancelArgusBatch(batchId));
+            }}
+            onOpenTask={openTrace}
+          />
+        )}
+
         {tab === 'findings' && (
           <div className="flex flex-col gap-3">
             <div className="flex gap-2">
@@ -551,7 +648,7 @@ export function ArgusPage() {
                   agents={agents}
                   projects={projects}
                   selected={selectedTask === task.id}
-                  onSelect={() => setSelectedTask(task.id)}
+                  onSelect={() => openTrace(task.id)}
                   actions={(
                     <>
                       <button
@@ -585,7 +682,7 @@ export function ArgusPage() {
                   agents={agents}
                   projects={projects}
                   selected={selectedTask === task.id}
-                  onSelect={() => setSelectedTask(task.id)}
+                  onSelect={() => openTrace(task.id)}
                 />
               ))}
             </div>
@@ -678,6 +775,43 @@ export function ArgusPage() {
               </section>
             ))}
           </div>
+        )}
+
+        {launcherOpen && (
+          <BatchLauncher
+            agents={agents}
+            projects={projects}
+            templates={templates}
+            estimate={estimate}
+            busy={busy}
+            onEstimate={requestEstimate}
+            onLaunch={(request) => {
+              void run('Batch started', async () => {
+                await createArgusBatch(request);
+                setLauncherOpen(false);
+              });
+            }}
+            onClose={() => setLauncherOpen(false)}
+          />
+        )}
+        {trace && <ThinkingInspector trace={trace} onClose={() => setTrace(null)} />}
+        {settingsAgent && (
+          <AgentSettingsDrawer
+            agent={settingsAgent}
+            projects={projects}
+            templates={templates}
+            busy={busy}
+            onClose={() => setSettingsAgentId(null)}
+            onSave={(updates) => {
+              void run('Checklist saved', async () => {
+                await patchArgusAgent(settingsAgent.id, {
+                  checklist: updates.checklist,
+                  project_scope: updates.project_scope,
+                });
+                setSettingsAgentId(null);
+              });
+            }}
+          />
         )}
       </div>
     </div>
