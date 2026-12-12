@@ -2134,6 +2134,20 @@ class ArgusStore:
             "autonomy_enabled": _as_bool(settings.get("autonomy_enabled"), False),
         }
 
+    def count_rows(self) -> dict[str, int]:
+        """Live table counts for the portfolio store."""
+        queries = {
+            "agents": "SELECT COUNT(*) AS n FROM argus_agents",
+            "projects": "SELECT COUNT(*) AS n FROM argus_projects",
+            "assignments": "SELECT COUNT(*) AS n FROM argus_assignments",
+            "tasks": "SELECT COUNT(*) AS n FROM argus_tasks",
+        }
+        with self._lock:
+            return {
+                key: int(self._conn.execute(sql).fetchone()["n"])
+                for key, sql in queries.items()
+            }
+
 
 def normalize_checklist(value: Any) -> list[dict[str, Any]]:
     """Coerce a checklist into ``{id, label, category, required}`` items."""
