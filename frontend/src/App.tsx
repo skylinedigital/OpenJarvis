@@ -11,6 +11,7 @@ import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { ArgusPage } from './pages/ArgusPage';
 import { BrainPage } from './pages/BrainPage';
+import { StennoPage } from './pages/StennoPage';
 import { LoginPage } from './pages/LoginPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
@@ -219,6 +220,7 @@ export default function App() {
             <Route path="data-sources" element={<DataSourcesPage />} />
             <Route path="agents" element={<AgentsPage />} />
             <Route path="argus" element={<ArgusPage />} />
+            <Route path="meetings" element={<StennoPage />} />
             <Route path="brain" element={<BrainPage />} />
             <Route path="logs" element={<LogsPage />} />
           </Route>

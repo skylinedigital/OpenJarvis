@@ -29,6 +29,7 @@ from openjarvis.server.dashboard import dashboard_router
 from openjarvis.server.digest_routes import create_digest_router
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
+from openjarvis.server.stenno_routes import register_stenno_routes
 from openjarvis.server.thread_routes import router as thread_router
 from openjarvis.server.ui_theme_routes import router as ui_theme_router
 from openjarvis.server.upload_router import router as upload_router
@@ -528,6 +529,7 @@ def create_app(
     app.include_router(ui_theme_router)
     register_argus_routes(app)
     register_brain_routes(app)
+    register_stenno_routes(app)
     include_all_routes(app)
     _start_brain(app)
     _start_argus_runtime(app)
