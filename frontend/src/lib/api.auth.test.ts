@@ -131,6 +131,17 @@ describe('getApiKey', () => {
     expect(getApiKey()).toBe('sk-local-123');
   });
 
+  it('ignores a baked-in key and the settings key in hosted mode', async () => {
+    vi.stubEnv('VITE_OPENJARVIS_API_KEY', 'baked-in');
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiKey: 'from-settings' }));
+    const { getApiKey } = await freshApi();
+    const hosted = await import('./hosted');
+    expect(getApiKey()).toBe('from-settings');
+    hosted.setHostedMode(true);
+    expect(getApiKey()).toBe('');
+    hosted.setHostedMode(false);
+  });
+
   it('returns empty string when the blob has no apiKey field', async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiUrl: 'http://x' }));
     const { getApiKey } = await freshApi();

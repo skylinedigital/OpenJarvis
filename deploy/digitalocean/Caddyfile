@@ -1,0 +1,8 @@
+# Automatic HTTPS when SITE_ADDRESS is a public hostname.
+# flush_interval -1 disables response buffering so chat SSE reaches the browser
+# as each token is produced.
+{$SITE_ADDRESS:localhost} {
+	reverse_proxy jarvis:8000 {
+		flush_interval -1
+	}
+}

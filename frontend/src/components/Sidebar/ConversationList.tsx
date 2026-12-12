@@ -1,5 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
+import { deleteThread } from '../../lib/api';
+import { isHostedMode } from '../../lib/hosted';
 import { useAppStore } from '../../lib/store';
 
 interface Props {
@@ -85,6 +87,7 @@ export function ConversationList({ searchQuery }: Props) {
               onClick={(e) => {
                 e.stopPropagation();
                 deleteConversation(conv.id);
+                if (isHostedMode()) void deleteThread(conv.id).catch(() => {});
               }}
               disabled={isStreaming}
               className="p-1.5 mr-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-30"

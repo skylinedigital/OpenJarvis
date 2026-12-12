@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import uuid
 import weakref
@@ -32,6 +33,13 @@ from openjarvis.server.models import (
 )
 
 router = APIRouter()
+
+_URL_QUERY = re.compile(r"(https?://\S+?)\?\S+")
+
+
+def _public_error_message(exc: BaseException) -> str:
+    """Drop query strings so provider URLs cannot leak API keys to the browser."""
+    return _URL_QUERY.sub(r"\1", str(exc))[:800]
 
 
 def _to_messages(chat_messages) -> list[Message]:
@@ -823,13 +831,14 @@ async def _handle_agent_stream(
                 exc,
                 exc_info=True,
             )
+            error_text = _public_error_message(exc)
             error_chunk = ChatCompletionChunk(
                 id=chunk_id,
                 model=model,
                 choices=[
                     StreamChoice(
                         delta=DeltaMessage(
-                            content=f"Sorry, an error occurred: {exc}",
+                            content=f"Sorry, an error occurred: {error_text}",
                         ),
                         finish_reason="stop",
                     )
@@ -969,13 +978,14 @@ async def _handle_stream_tools(
                 exc,
                 exc_info=True,
             )
+            error_text = _public_error_message(exc)
             error_chunk = ChatCompletionChunk(
                 id=chunk_id,
                 model=model,
                 choices=[
                     StreamChoice(
                         delta=DeltaMessage(
-                            content=f"\n\nError during generation: {exc}",
+                            content=f"\n\nError during generation: {error_text}",
                         ),
                         finish_reason="stop",
                     )
@@ -1137,13 +1147,14 @@ async def _handle_stream(
                 exc,
                 exc_info=True,
             )
+            error_text = _public_error_message(exc)
             error_chunk = ChatCompletionChunk(
                 id=chunk_id,
                 model=model,
                 choices=[
                     StreamChoice(
                         delta=DeltaMessage(
-                            content=f"\n\nError during generation: {exc}",
+                            content=f"\n\nError during generation: {error_text}",
                         ),
                         finish_reason="stop",
                     )
@@ -1332,13 +1343,31 @@ async def delete_model(model_name: str, request: Request):
     return {"status": "deleted", "model": model_name}
 
 
+@router.get("/v1/cloud/providers")
+async def cloud_providers() -> dict:
+    """Key readiness and the configured GPT / Claude / Gemini catalog."""
+    from openjarvis.server.cloud_router import cloud_provider_catalog
+
+    return cloud_provider_catalog()
+
+
 @router.post("/v1/cloud/reload")
 async def reload_cloud_engine(request: Request):
     """Hot-reload cloud API keys and (re-)initialize the cloud engine.
 
     Called by the desktop app immediately after the user saves a cloud API
     key so that cloud models become available without a full app restart.
+    Hosted mode refuses the call before the body is read, so a request cannot
+    write provider keys into the process environment.
     """
+    from openjarvis.server.hosted import hosted_mode
+
+    if hosted_mode():
+        raise HTTPException(
+            status_code=403,
+            detail="Cloud key reload is disabled in hosted mode",
+        )
+
     import os
 
     submitted_keys: dict[str, str] | None = None

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useHostedMode } from '../lib/hosted';
 import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import {
@@ -87,7 +88,8 @@ type Tab = 'installed' | 'catalogue' | 'cloud';
 export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [tab, setTab] = useState<Tab>('installed');
+  const hosted = useHostedMode();
+  const [tab, setTab] = useState<Tab>(hosted ? 'cloud' : 'installed');
   const [pulling, setPulling] = useState<string | null>(null);
   const [pullError, setPullError] = useState<string | null>(null);
   const [pullSuccess, setPullSuccess] = useState<string | null>(null);
@@ -269,6 +271,11 @@ export function CommandPalette() {
     }
   };
 
+  useEffect(() => {
+    if (hosted && tab !== 'cloud') setTab('cloud');
+  }, [hosted, tab]);
+
+  const tabs: Tab[] = hosted ? ['cloud'] : ['installed', 'catalogue', 'cloud'];
   const TAB_LABELS: Record<Tab, string> = {
     installed: `Installed Models (${models.length})`,
     catalogue: 'Download',
@@ -293,7 +300,7 @@ export function CommandPalette() {
       >
         {/* Tabs */}
         <div className="flex" style={{ borderBottom: '1px solid var(--color-border)' }}>
-          {(['installed', 'catalogue', 'cloud'] as Tab[]).map((t) => (
+          {tabs.map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -466,7 +473,9 @@ export function CommandPalette() {
             /* ── Cloud Models tab ── */
             <div className="px-4 py-2">
               <div className="text-[11px] mb-3" style={{ color: 'var(--color-text-tertiary)' }}>
-                {desktopKeyStorage
+                {hosted
+                  ? 'Provider keys stay on the server. Pick a model in the header.'
+                  : desktopKeyStorage
                   ? 'Add your API keys to use cloud models. Keys are stored in secure desktop storage.'
                   : 'Configure cloud provider keys in the server environment to use cloud models.'}
               </div>
@@ -490,8 +499,8 @@ export function CommandPalette() {
                       )}
                     </div>
 
-                    {/* API key input */}
-                    <div className="flex gap-1.5 mb-2">
+                    {/* API key input — hidden in hosted mode so the browser never collects provider keys. */}
+                    {!hosted && <div className="flex gap-1.5 mb-2">
                       <div className="flex-1 flex items-center rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
                         <Key size={12} className="ml-2.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
                         <input
@@ -521,10 +530,10 @@ export function CommandPalette() {
                           {isSaving ? 'Saving' : 'Remove'}
                         </button>
                       )}
-                    </div>
+                    </div>}
 
                     {/* Models for this provider (only show if key is set) */}
-                    {hasKey && (
+                    {(hosted || hasKey) && (
                       <div className="ml-5 flex flex-col gap-1">
                         {provider.models.map((model) => {
                           const isActive = model.id === selectedModel;

@@ -1,5 +1,6 @@
 import type { ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
+import { isHostedMode, notifyUnauthorized } from './hosted';
 import { timeZoneHeaders } from './timezone';
 
 export interface ChatRequest {
@@ -20,8 +21,10 @@ export async function* streamChat(
     headers: authHeaders({ 'Content-Type': 'application/json', ...timeZoneHeaders() }),
     body: JSON.stringify(request),
     signal,
+    ...(isHostedMode() ? { credentials: 'include' as const } : {}),
   });
 
+  if (response.status === 401) notifyUnauthorized();
   if (!response.ok) {
     throw new Error(`Chat request failed: ${response.status}`);
   }

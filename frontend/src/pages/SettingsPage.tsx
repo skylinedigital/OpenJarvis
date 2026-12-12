@@ -18,6 +18,7 @@ import {
   Brain,
   RefreshCw,
 } from 'lucide-react';
+import { useHostedMode } from '../lib/hosted';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -288,6 +289,7 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 
 export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
+  const hosted = useHostedMode();
   const timeZones = useMemo(listTimeZones, []);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const conversations = useAppStore((s) => s.conversations);
@@ -568,23 +570,31 @@ export function SettingsPage() {
                 }}
               />
             </SettingRow>
-            <SettingRow label="API key" description="Required only if the server was started with an API key">
-              <input
-                type="password"
-                value={settings.apiKey}
-                onChange={(e) => { updateSettings({ apiKey: e.target.value }); showSaved(); }}
-                placeholder="OPENJARVIS_API_KEY"
-                autoComplete="off"
-                className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                style={{
-                  background: 'var(--color-bg-secondary)',
-                  color: 'var(--color-text)',
-                  border: '1px solid var(--color-border)',
-                }}
-              />
-            </SettingRow>
+            {!hosted && (
+              <SettingRow label="API key" description="Required only if the server was started with an API key">
+                <input
+                  type="password"
+                  value={settings.apiKey}
+                  onChange={(e) => { updateSettings({ apiKey: e.target.value }); showSaved(); }}
+                  placeholder="OPENJARVIS_API_KEY"
+                  autoComplete="off"
+                  className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
+                  style={{
+                    background: 'var(--color-bg-secondary)',
+                    color: 'var(--color-text)',
+                    border: '1px solid var(--color-border)',
+                  }}
+                />
+              </SettingRow>
+            )}
+            {hosted && (
+              <SettingRow label="Sign-in" description="This deployment uses the owner session cookie.">
+                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Cookie session</span>
+              </SettingRow>
+            )}
           </Section>
 
+          {!hosted && (<>
           {/* Inference source */}
           <Section title="Inference source">
             <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
@@ -681,6 +691,7 @@ export function SettingsPage() {
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
           </Section>
+          </>)}
 
           {/* Memory */}
           <Section title="Memory">

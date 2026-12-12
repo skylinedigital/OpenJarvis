@@ -124,7 +124,23 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        # Git Bash on Windows ARM has GNU tar, which cannot read zip, and no unzip.
+        # Windows itself ships bsdtar as System32\tar.exe, which can.
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif [ -n "${WINDIR:-}" ] && command -v cygpath >/dev/null 2>&1 \
+            && [ -f "$(cygpath -u "$WINDIR")/System32/tar.exe" ]; then
+            "$(cygpath -u "$WINDIR")/System32/tar.exe" -xf "$ARCHIVE_FILE" -C "$OLLAMA_TMP_DIR"
+        elif command -v python3 >/dev/null 2>&1; then
+            python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+                "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+        elif command -v python >/dev/null 2>&1; then
+            python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+                "$ARCHIVE_FILE" "$OLLAMA_TMP_DIR"
+        else
+            echo "Need unzip, Windows tar, or Python to extract the Ollama archive"
+            exit 1
+        fi
         ;;
 esac
 

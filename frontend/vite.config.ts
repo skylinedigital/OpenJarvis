@@ -38,7 +38,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        navigateFallbackDenylist: [/^\/v1\//, /^\/health/, /^\/dashboard/, /^\/api\//],
+        navigateFallbackDenylist: [/^\/v1\//, /^\/health/, /^\/dashboard/, /^\/api\//, /^\/auth\//],
       },
     }),
   ],
@@ -77,6 +77,7 @@ export default defineConfig({
       },
       '/health': apiTarget,
       '/api': apiTarget,
+      '/auth': apiTarget,
     },
   },
 });

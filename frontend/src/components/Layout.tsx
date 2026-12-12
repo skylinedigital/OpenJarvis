@@ -1,14 +1,29 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router';
 import { ApprovalBell } from './ApprovalBell';
+import { CloudModelPicker } from './Chat/CloudModelPicker';
 import { Sidebar } from './Sidebar/Sidebar';
 import { SystemPulse } from './SystemPulse';
+import { checkHealth, logoutOwner } from '../lib/api';
+import { useHostedMode } from '../lib/hosted';
 import { useAppStore } from '../lib/store';
-import { checkHealth } from '../lib/api';
 
 export function Layout() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const [apiReachable, setApiReachable] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 1023px)');
+    const closeOverlays = () => {
+      if (!narrow.matches) return;
+      const state = useAppStore.getState();
+      state.setSidebarOpen(false);
+      state.setSystemPanelOpen(false);
+    };
+    closeOverlays();
+    narrow.addEventListener('change', closeOverlays);
+    return () => narrow.removeEventListener('change', closeOverlays);
+  }, []);
 
   useEffect(() => {
     const check = () => checkHealth().then(setApiReachable);
@@ -23,6 +38,7 @@ export function Layout() {
   }, []);
 
   const navigate = useNavigate();
+  const hosted = useHostedMode();
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden relative" style={{ paddingTop: '3px' }}>
@@ -64,6 +80,21 @@ export function Layout() {
           />
         )}
         <main className="flex-1 flex flex-col min-w-0 h-full relative overflow-hidden" style={{ background: 'transparent' }}>
+          <div className={`flex flex-wrap items-center gap-2 py-1 pr-14 shrink-0 ${sidebarOpen ? 'pl-3' : 'pl-16'}`}>
+            <CloudModelPicker />
+            {hosted && (
+              <button
+                type="button"
+                className="min-h-11 px-3 text-sm whitespace-nowrap cursor-pointer"
+                style={{ color: 'var(--color-text-secondary)', background: 'transparent', border: 'none' }}
+                onClick={() => {
+                  void logoutOwner().finally(() => navigate('/login'));
+                }}
+              >
+                Log out
+              </button>
+            )}
+          </div>
           <div className="flex-1 flex flex-col min-w-0 min-h-0 relative z-[2]">
             <Outlet />
           </div>

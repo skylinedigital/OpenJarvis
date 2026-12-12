@@ -11,10 +11,26 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from openjarvis.server.auth_session import (
+    cookie_mutation_allowed,
+    header_value,
+    session_secrets,
+    session_token_from_cookie_header,
+    verify_session,
+)
+
 logger = logging.getLogger(__name__)
 
 _WS_AUTH_PROTOCOL = "openjarvis.auth.v1"
 _WS_KEY_PROTOCOL_PREFIX = "openjarvis.key.b64url."
+
+
+def _bearer_matches(authorization: str, expected: str) -> bool:
+    """True when *authorization* is ``Bearer`` plus the expected key."""
+    if not authorization or not expected:
+        return False
+    scheme, _, token = authorization.partition(" ")
+    return scheme.lower() == "bearer" and _api_keys_match(token, expected)
 
 
 def _api_keys_match(presented: str, expected: str) -> bool:
@@ -47,20 +63,42 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if self._is_cors_preflight(request):
             return await call_next(request)
         if self._api_key and self._requires_auth(request.url.path):
+            cookie_ok = self._session_cookie_ok(request)
             auth = request.headers.get("Authorization", "")
-            if not auth:
-                return JSONResponse(
-                    {"detail": "Missing Authorization header"},
-                    status_code=401,
-                )
-            scheme, _, token = auth.partition(" ")
-            # Constant-time comparison to avoid leaking the key via timing.
-            if scheme.lower() != "bearer" or not _api_keys_match(token, self._api_key):
+            bearer_ok = _bearer_matches(auth, self._api_key)
+            if not cookie_ok and not bearer_ok:
+                if not auth:
+                    return JSONResponse(
+                        {"detail": "Missing Authorization header"},
+                        status_code=401,
+                    )
                 return JSONResponse(
                     {"detail": "Invalid API key"},
                     status_code=401,
                 )
+            # Cookie-only callers are browsers. Require a matching Origin on
+            # writes so another site cannot ride the session cookie. Bearer
+            # clients omit Origin and stay unchanged.
+            if (
+                cookie_ok
+                and not bearer_ok
+                and not cookie_mutation_allowed(
+                    request.method,
+                    request.headers.get("origin", ""),
+                    request.headers.get("host", ""),
+                )
+            ):
+                return JSONResponse(
+                    {"detail": "Origin not allowed"},
+                    status_code=403,
+                )
         return await call_next(request)
+
+    def _session_cookie_ok(self, request: Request) -> bool:
+        token = request.cookies.get("oj_session", "")
+        if not token:
+            return False
+        return verify_session(token, session_secrets(self._api_key))
 
     @staticmethod
     def _is_cors_preflight(request: Request) -> bool:
@@ -176,11 +214,14 @@ def authenticate_websocket(
     if not expected_key:
         return True, selected_protocol
 
-    auth = websocket.headers.get("authorization", "")
-    scheme, _, header_token = auth.partition(" ")
-    header_valid = scheme.lower() == "bearer" and _api_keys_match(
-        header_token, expected_key
+    cookie_token = session_token_from_cookie_header(
+        header_value(websocket.headers, "cookie")
     )
+    if cookie_token and verify_session(cookie_token, session_secrets(expected_key)):
+        return True, selected_protocol
+
+    auth = websocket.headers.get("authorization", "")
+    header_valid = _bearer_matches(auth, expected_key)
 
     expected_protocol = _websocket_key_protocol(expected_key)
     protocol_valid = bool(credential_protocol and expected_protocol) and (

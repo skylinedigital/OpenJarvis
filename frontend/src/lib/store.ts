@@ -210,6 +210,12 @@ interface AppState {
   deepResearch: boolean;
   setDeepResearch: (on: boolean) => void;
 
+  // Hosted compare mode and server-synced threads
+  compareMode: boolean;
+  setCompareMode: (on: boolean) => void;
+  adoptServerThread: (conversation: Conversation) => void;
+  replaceServerThreads: (incoming: Conversation[]) => void;
+
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
   setModelsLoading: (loading: boolean) => void;
@@ -481,6 +487,34 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Deep Research ─────────────────────────────────────────────
     deepResearch: false,
     setDeepResearch: (on: boolean) => set({ deepResearch: on }),
+
+    compareMode: false,
+    setCompareMode: (on: boolean) => set({ compareMode: on }),
+
+    adoptServerThread: (conversation: Conversation) => {
+      const store = loadConversations();
+      store.conversations[conversation.id] = conversation;
+      store.activeId = conversation.id;
+      saveConversations(store);
+      const conversations = Object.values(store.conversations).sort(
+        (a, b) => b.updatedAt - a.updatedAt,
+      );
+      set({ conversations, activeId: conversation.id, messages: [...conversation.messages] });
+    },
+
+    replaceServerThreads: (incoming: Conversation[]) => {
+      const sorted = [...incoming].sort((a, b) => b.updatedAt - a.updatedAt);
+      const conversations: Record<string, Conversation> = {};
+      for (const conversation of sorted) conversations[conversation.id] = conversation;
+      const activeId = sorted[0]?.id ?? null;
+      const store: ConversationStore = { version: 1, conversations, activeId };
+      saveConversations(store);
+      set({
+        conversations: sorted,
+        activeId,
+        messages: sorted[0] ? [...sorted[0].messages] : [],
+      });
+    },
 
     // ── Models & server ────────────────────────────────────────────
 
