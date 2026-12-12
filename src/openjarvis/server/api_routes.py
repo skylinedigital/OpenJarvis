@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import (
     APIRouter,
     HTTPException,
+    Query,
     Request,
     Response,
     WebSocket,
@@ -267,6 +268,26 @@ def memory_search(req: MemorySearchRequest, request: Request):
         return {"results": items}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@memory_router.get("/graph")
+def memory_graph(limit: int = Query(default=80, ge=1, le=120)) -> Dict[str, Any]:
+    """Bounded knowledge-graph snapshot for the Brain canvas.
+
+    Returns names and relation types only. A missing database stays missing
+    and yields an empty graph.
+    """
+    from openjarvis.core.paths import get_config_dir
+    from openjarvis.tools.storage.knowledge_graph import KnowledgeGraphMemory
+
+    path = get_config_dir() / "knowledge_graph.db"
+    if not path.is_file():
+        return {"nodes": [], "edges": []}
+    graph = KnowledgeGraphMemory(db_path=path)
+    try:
+        return graph.snapshot(entity_limit=limit)
+    finally:
+        graph.close()
 
 
 @memory_router.get("/stats")
