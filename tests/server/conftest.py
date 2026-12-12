@@ -82,3 +82,16 @@ def _finish_connector_syncs(monkeypatch):
                 # A timeout would restore paths/mocks under a live writer.
                 # Tests must release blocked workers in their finally blocks.
                 worker.join()
+
+
+@pytest.fixture
+def argus_home(tmp_path, monkeypatch):
+    """Point Argus at a temp home so tests never touch a real portfolio."""
+    from openjarvis.server.argus_store import reset_argus_store
+
+    home = tmp_path / "argus-home"
+    home.mkdir()
+    monkeypatch.setenv("OPENJARVIS_HOME", str(home))
+    reset_argus_store()
+    yield home
+    reset_argus_store()

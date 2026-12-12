@@ -20,6 +20,7 @@ from openjarvis.server.analytics_routes import (
     router as analytics_router,
 )
 from openjarvis.server.api_routes import include_all_routes
+from openjarvis.server.argus_routes import register_argus_routes
 from openjarvis.server.auth_routes import router as auth_router
 from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
@@ -33,6 +34,31 @@ from openjarvis.server.upload_router import router as upload_router
 logger = logging.getLogger(__name__)
 _MANAGED_SHUTDOWN_GRACE_SECONDS = 0.25
 _MANAGED_SHUTDOWN_DRAIN_SECONDS = 10.0
+
+
+def _start_argus_runtime(app: FastAPI) -> None:
+    """Seed Argus when the DB is empty and start the shared scheduler tick.
+
+    Scheduled work stays idle until an operator turns ``autonomy_enabled``
+    on. Failures here must not prevent the rest of the API from booting.
+    """
+    try:
+        from openjarvis.server.argus_runner import get_argus_scheduler
+        from openjarvis.server.argus_store import get_argus_store
+
+        store = get_argus_store()
+        store.maybe_seed()
+        scheduler = get_argus_scheduler()
+        scheduler.acquire()
+        app.state.argus_scheduler = scheduler
+
+        @app.on_event("shutdown")
+        async def _shutdown_argus() -> None:
+            current = getattr(app.state, "argus_scheduler", None)
+            if current is not None:
+                current.release()
+    except Exception:
+        logger.debug("Argus init skipped", exc_info=True)
 
 
 def _restore_sendblue_bindings(app: FastAPI) -> None:
@@ -486,7 +512,9 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
+    register_argus_routes(app)
     include_all_routes(app)
+    _start_argus_runtime(app)
 
     # Restore SendBlue channel bindings from database on startup
     _restore_sendblue_bindings(app)
