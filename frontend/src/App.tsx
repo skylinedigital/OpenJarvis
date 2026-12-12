@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Routes, Route, Outlet } from 'react-router';
+import { Routes, Route, Outlet, useLocation } from 'react-router';
 import { HostedGate } from './components/HostedGate';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/ChatPage';
@@ -10,6 +10,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { ArgusPage } from './pages/ArgusPage';
+import { BrainPage } from './pages/BrainPage';
 import { LoginPage } from './pages/LoginPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
@@ -24,6 +25,7 @@ import { isHostedMode } from './lib/hosted';
 import { hydrateHostedThreads } from './lib/threads-sync';
 
 function Shell() {
+  const location = useLocation();
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
@@ -40,7 +42,6 @@ function Shell() {
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setServerInfo = useAppStore((s) => s.setServerInfo);
   const setSavings = useAppStore((s) => s.setSavings);
-  const settings = useAppStore((s) => s.settings);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const optInEnabled = useAppStore((s) => s.optInEnabled);
@@ -52,14 +53,6 @@ function Shell() {
   const setOptInModalOpen = useAppStore((s) => s.setOptInModalOpen);
   const markOptInModalSeen = useAppStore((s) => s.markOptInModalSeen);
   const savings = useAppStore((s) => s.savings);
-
-  // Apply theme class to <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('dark', 'light');
-    if (settings.theme === 'dark') root.classList.add('dark');
-    else if (settings.theme === 'light') root.classList.add('light');
-  }, [settings.theme]);
 
   // Sync overlay conversations into the main app
   const importOverlay = useAppStore((s) => s.importOverlayConversation);
@@ -181,6 +174,7 @@ function Shell() {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        if (location.pathname === '/brain') return;
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
       }
@@ -191,7 +185,7 @@ function Shell() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [commandPaletteOpen, setCommandPaletteOpen, toggleSystemPanel]);
+  }, [commandPaletteOpen, location.pathname, setCommandPaletteOpen, toggleSystemPanel]);
 
 
   if (!setupDone) {
@@ -225,6 +219,7 @@ export default function App() {
             <Route path="data-sources" element={<DataSourcesPage />} />
             <Route path="agents" element={<AgentsPage />} />
             <Route path="argus" element={<ArgusPage />} />
+            <Route path="brain" element={<BrainPage />} />
             <Route path="logs" element={<LogsPage />} />
           </Route>
         </Route>

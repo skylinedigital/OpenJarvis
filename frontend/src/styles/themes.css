@@ -1,0 +1,406 @@
+/*
+ * Operator themes. Unlayered so these tokens beat the base palette and the
+ * shadcn variables. Presets set color, shadow, and glass. Density, radius,
+ * type, and nav chrome are separate attributes so they stack on any preset.
+ */
+
+:root {
+  --oj-scheme: dark;
+  --oj-bg: #0b0f14;
+  --oj-surface: #12181f;
+  --oj-surface-elevated: #1a222c;
+  --oj-border: rgba(226, 232, 240, 0.12);
+  --oj-text: #e7eef6;
+  --oj-text-muted: #93a1b3;
+  --oj-accent: #22d3ee;
+  --oj-accent-fg: #062026;
+  --oj-glass-blur: 0px;
+  --oj-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  --oj-grid-opacity: 0.35;
+  --oj-grid-size: 48px;
+  --oj-density-scale: 1;
+  --oj-radius-sm: 6px;
+  --oj-radius-md: 10px;
+  --oj-radius-lg: 14px;
+  --oj-sidebar-width: 260px;
+  --oj-font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --oj-font-display: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --oj-font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  color-scheme: dark;
+}
+
+html[data-oj-preset="classic"] {
+  --oj-scheme: dark;
+  --oj-bg: #0b0f14;
+  --oj-surface: #12181f;
+  --oj-surface-elevated: #1a222c;
+  --oj-border: rgba(226, 232, 240, 0.12);
+  --oj-text: #e7eef6;
+  --oj-text-muted: #93a1b3;
+  --oj-accent: #22d3ee;
+  --oj-accent-fg: #062026;
+  --oj-glass-blur: 0px;
+  --oj-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  --oj-grid-opacity: 0.35;
+  --oj-grid-size: 48px;
+  color-scheme: dark;
+}
+
+html[data-oj-preset="executive-glass"] {
+  --oj-scheme: dark;
+  --oj-bg: #07080c;
+  --oj-surface: rgba(16, 17, 22, 0.62);
+  --oj-surface-elevated: rgba(28, 30, 40, 0.78);
+  --oj-border: rgba(214, 184, 120, 0.38);
+  --oj-text: #f6f1e6;
+  --oj-text-muted: #b3a894;
+  --oj-accent: #d4af6a;
+  --oj-accent-fg: #1a1408;
+  --oj-glass-blur: 22px;
+  --oj-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+  --oj-grid-opacity: 0.2;
+  --oj-grid-size: 56px;
+  color-scheme: dark;
+}
+
+html[data-oj-preset="tactical-hud"] {
+  --oj-scheme: dark;
+  --oj-bg: #06080b;
+  --oj-surface: #0c1218;
+  --oj-surface-elevated: #111a22;
+  --oj-border: rgba(62, 255, 176, 0.28);
+  --oj-text: #e7fff4;
+  --oj-text-muted: #7d9c8c;
+  --oj-accent: #3ee0a0;
+  --oj-accent-fg: #04140c;
+  --oj-glass-blur: 0px;
+  --oj-shadow: 0 0 0 1px rgba(62, 255, 176, 0.22);
+  --oj-grid-opacity: 0.75;
+  --oj-grid-size: 28px;
+  color-scheme: dark;
+}
+
+html[data-oj-preset="daylight-editorial"] {
+  --oj-scheme: light;
+  --oj-bg: #f7f5f0;
+  --oj-surface: #fffdf8;
+  --oj-surface-elevated: #ffffff;
+  --oj-border: rgba(20, 20, 19, 0.14);
+  --oj-text: #141413;
+  --oj-text-muted: #5e594f;
+  --oj-accent: #8f3d2b;
+  --oj-accent-fg: #fff8f4;
+  --oj-glass-blur: 0px;
+  --oj-shadow: 0 16px 40px rgba(48, 36, 22, 0.08);
+  --oj-grid-opacity: 0.1;
+  --oj-grid-size: 64px;
+  color-scheme: light;
+}
+
+html[data-oj-preset="nordic-minimal"] {
+  --oj-scheme: light;
+  --oj-bg: #e7edf2;
+  --oj-surface: rgba(244, 247, 250, 0.92);
+  --oj-surface-elevated: #ffffff;
+  --oj-border: rgba(28, 48, 68, 0.12);
+  --oj-text: #1c2833;
+  --oj-text-muted: #5c6d7c;
+  --oj-accent: #2f5fbe;
+  --oj-accent-fg: #f5f8ff;
+  --oj-glass-blur: 12px;
+  --oj-shadow: 0 18px 40px rgba(28, 48, 68, 0.08);
+  --oj-grid-opacity: 0.08;
+  --oj-grid-size: 72px;
+  color-scheme: light;
+}
+
+html[data-oj-preset="midnight-neon"] {
+  --oj-scheme: dark;
+  --oj-bg: #0c0618;
+  --oj-surface: rgba(22, 10, 46, 0.82);
+  --oj-surface-elevated: rgba(36, 16, 74, 0.9);
+  --oj-border: rgba(140, 92, 255, 0.45);
+  --oj-text: #f6efff;
+  --oj-text-muted: #b7a3d4;
+  --oj-accent: #3cefff;
+  --oj-accent-fg: #041318;
+  --oj-glass-blur: 16px;
+  --oj-shadow: 0 0 0 1px rgba(60, 239, 255, 0.35), 0 0 36px rgba(120, 70, 255, 0.28);
+  --oj-grid-opacity: 0.42;
+  --oj-grid-size: 40px;
+  color-scheme: dark;
+}
+
+html[data-oj-preset] {
+  --color-bg: var(--oj-bg);
+  --color-bg-secondary: color-mix(in srgb, var(--oj-surface) 88%, var(--oj-bg));
+  --color-bg-tertiary: var(--oj-surface-elevated);
+  --color-surface: var(--oj-surface-elevated);
+  --color-sidebar: var(--oj-surface);
+  --color-border: var(--oj-border);
+  --color-border-subtle: color-mix(in srgb, var(--oj-border) 55%, transparent);
+  --color-text: var(--oj-text);
+  --color-text-secondary: var(--oj-text-muted);
+  --color-text-tertiary: color-mix(in srgb, var(--oj-text-muted) 72%, var(--oj-bg));
+  --color-text-inverse: var(--oj-bg);
+  --color-accent: var(--oj-accent);
+  --color-accent-hover: color-mix(in srgb, var(--oj-accent) 78%, white);
+  --color-accent-subtle: color-mix(in srgb, var(--oj-accent) 16%, transparent);
+  --color-accent-glow: color-mix(in srgb, var(--oj-accent) 40%, transparent);
+  --color-accent-amber: #d97706;
+  --color-accent-amber-hover: #b45309;
+  --color-accent-amber-subtle: color-mix(in srgb, #d97706 16%, transparent);
+  --color-accent-purple: color-mix(in srgb, var(--oj-accent) 35%, #7c3aed);
+  --color-accent-purple-hover: color-mix(in srgb, var(--oj-accent) 18%, #6d28d9);
+  --color-accent-purple-subtle: color-mix(in srgb, #7c3aed 14%, transparent);
+  --color-accent-blue-subtle: color-mix(in srgb, var(--oj-accent) 14%, transparent);
+  --color-code-bg: color-mix(in srgb, var(--oj-bg) 86%, var(--oj-surface));
+  --color-input-bg: var(--oj-surface);
+  --color-input-border: var(--oj-border);
+  --color-user-bubble: color-mix(in srgb, var(--oj-accent) 18%, var(--oj-surface-elevated));
+  --color-user-bubble-text: var(--oj-text);
+  --color-on-accent: var(--oj-accent-fg);
+  --color-disabled-bg: color-mix(in srgb, var(--oj-text) 8%, var(--oj-surface));
+  --shadow-sm: var(--oj-shadow);
+  --shadow-md: var(--oj-shadow);
+  --shadow-lg: var(--oj-shadow);
+  --radius-sm: var(--oj-radius-sm);
+  --radius-md: var(--oj-radius-md);
+  --radius-lg: var(--oj-radius-lg);
+  --radius-xl: var(--oj-radius-lg);
+  --font-display: var(--oj-font-display);
+  --font-hud: var(--oj-font-mono);
+  --background: var(--oj-bg);
+  --foreground: var(--oj-text);
+  --card: var(--oj-surface-elevated);
+  --card-foreground: var(--oj-text);
+  --popover: var(--oj-surface-elevated);
+  --popover-foreground: var(--oj-text);
+  --primary: var(--oj-accent);
+  --primary-foreground: var(--oj-accent-fg);
+  --secondary: var(--oj-surface);
+  --secondary-foreground: var(--oj-text);
+  --muted: color-mix(in srgb, var(--oj-text) 6%, var(--oj-surface));
+  --muted-foreground: var(--oj-text-muted);
+  --border: var(--oj-border);
+  --input: var(--oj-border);
+  --ring: var(--oj-accent);
+  --sidebar: var(--oj-surface);
+  --sidebar-foreground: var(--oj-text);
+  --sidebar-border: var(--oj-border);
+  --sidebar-primary: var(--oj-accent);
+  --sidebar-primary-foreground: var(--oj-accent-fg);
+  --sidebar-accent: color-mix(in srgb, var(--oj-accent) 12%, transparent);
+  --sidebar-accent-foreground: var(--oj-text);
+  background: var(--oj-bg);
+  color: var(--oj-text);
+}
+
+html[data-oj-scheme="light"] {
+  --color-success: #157a45;
+  --color-warning: #8a5a00;
+  --color-error: #b42318;
+}
+
+html[data-oj-scheme="dark"] {
+  --color-success: #3ddc97;
+  --color-warning: #f5a524;
+  --color-error: #ff6b6b;
+}
+
+html[data-oj-density="compact"] {
+  --oj-density-scale: 0.875;
+  --oj-sidebar-width: 228px;
+}
+
+html[data-oj-density="comfortable"] {
+  --oj-density-scale: 1;
+  --oj-sidebar-width: 260px;
+}
+
+html[data-oj-density="spacious"] {
+  --oj-density-scale: 1.125;
+  --oj-sidebar-width: 292px;
+}
+
+html[data-oj-radius="sharp"] {
+  --oj-radius-sm: 2px;
+  --oj-radius-md: 3px;
+  --oj-radius-lg: 4px;
+}
+
+html[data-oj-radius="balanced"] {
+  --oj-radius-sm: 6px;
+  --oj-radius-md: 10px;
+  --oj-radius-lg: 14px;
+}
+
+html[data-oj-radius="rounded"] {
+  --oj-radius-sm: 10px;
+  --oj-radius-md: 14px;
+  --oj-radius-lg: 16px;
+}
+
+html[data-oj-font="system"] {
+  --oj-font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --oj-font-display: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --oj-font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "DejaVu Sans Mono", monospace;
+}
+
+html[data-oj-font="geometric"] {
+  --oj-font-sans: "Geist", "Avenir Next", "Century Gothic", "Segoe UI", sans-serif;
+  --oj-font-display: "Geist", "Avenir Next", "Century Gothic", sans-serif;
+  --oj-font-mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace;
+}
+
+html[data-oj-font="editorial"] {
+  --oj-font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --oj-font-display: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, "Liberation Serif", "DejaVu Serif", serif;
+  --oj-font-mono: ui-monospace, "DejaVu Sans Mono", monospace;
+}
+
+html[data-oj-font="mono-hud"] {
+  --oj-font-sans: "IBM Plex Mono", "SFMono-Regular", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --oj-font-display: "IBM Plex Mono", "SFMono-Regular", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --oj-font-mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+}
+
+html {
+  font-size: calc(16px * var(--oj-density-scale, 1));
+}
+
+body {
+  font-family: var(--oj-font-sans);
+  background: var(--oj-bg);
+  color: var(--oj-text);
+}
+
+::selection {
+  background: var(--oj-accent);
+  color: var(--oj-accent-fg);
+}
+
+.hud-backdrop::before {
+  opacity: var(--oj-grid-opacity, 0.45);
+  background-size: var(--oj-grid-size, 48px) var(--oj-grid-size, 48px);
+}
+
+html[data-oj-scheme="light"] .hud-backdrop::after {
+  mix-blend-mode: multiply;
+  opacity: 0.18;
+}
+
+html[data-oj-preset="executive-glass"] .oj-chrome,
+html[data-oj-preset="executive-glass"] .hud-panel,
+html[data-oj-preset="midnight-neon"] .oj-chrome,
+html[data-oj-preset="midnight-neon"] .hud-panel,
+html[data-oj-preset="nordic-minimal"] .oj-chrome {
+  backdrop-filter: blur(var(--oj-glass-blur));
+  -webkit-backdrop-filter: blur(var(--oj-glass-blur));
+}
+
+html[data-oj-preset="midnight-neon"] .oj-chrome,
+html[data-oj-preset="midnight-neon"] nav button[aria-current="page"] {
+  box-shadow: var(--oj-shadow);
+}
+
+html[data-oj-font="mono-hud"] h1,
+html[data-oj-font="mono-hud"] h2,
+html[data-oj-font="mono-hud"] h3,
+html[data-oj-font="mono-hud"] .oj-wordmark {
+  font-family: var(--oj-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+html[data-oj-font="editorial"] h1,
+html[data-oj-font="editorial"] h2,
+html[data-oj-font="editorial"] h3,
+html[data-oj-font="editorial"] .oj-wordmark {
+  font-family: var(--oj-font-display);
+  letter-spacing: -0.03em;
+  text-transform: none;
+  font-weight: 560;
+}
+
+html[data-oj-font="geometric"] h1,
+html[data-oj-font="geometric"] .oj-wordmark {
+  font-family: var(--oj-font-display);
+  letter-spacing: -0.04em;
+}
+
+.oj-wordmark {
+  font-family: var(--oj-font-display);
+  font-weight: 600;
+}
+
+.oj-sidebar {
+  background: var(--color-sidebar);
+  backdrop-filter: blur(var(--oj-glass-blur, 0px));
+  -webkit-backdrop-filter: blur(var(--oj-glass-blur, 0px));
+  border-right: 1px solid var(--color-border);
+}
+
+html[data-oj-nav="floating-rail"] .oj-frame {
+  padding: 12px 12px 12px 0;
+  gap: 12px;
+}
+
+html[data-oj-nav="floating-rail"] .oj-sidebar.is-collapsed {
+  margin: 0;
+  height: 100%;
+  border: none;
+  box-shadow: none;
+}
+
+html[data-oj-nav="floating-rail"] .oj-sidebar {
+  margin: 12px 0 12px 12px;
+  height: calc(100% - 24px);
+  border: 1px solid var(--oj-border);
+  border-right: 1px solid var(--oj-border);
+  border-radius: var(--oj-radius-lg);
+  box-shadow: var(--oj-shadow);
+  background: color-mix(in srgb, var(--oj-surface-elevated) 72%, transparent);
+  overflow: hidden;
+}
+
+html[data-oj-nav="floating-rail"] .oj-main,
+html[data-oj-nav="top-bar"] .oj-main {
+  border: 1px solid var(--oj-border);
+  border-radius: var(--oj-radius-lg);
+  box-shadow: var(--oj-shadow);
+  background: color-mix(in srgb, var(--oj-surface) 45%, transparent);
+  overflow: hidden;
+}
+
+html[data-oj-nav="top-bar"] .oj-main {
+  margin: 0 12px 12px;
+}
+
+.oj-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 12px 8px;
+  padding: 8px 10px;
+  min-height: 52px;
+  border-radius: var(--oj-radius-lg);
+  border: 1px solid var(--oj-border);
+  background: color-mix(in srgb, var(--oj-surface-elevated) 84%, transparent);
+  backdrop-filter: blur(var(--oj-glass-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--oj-glass-blur, 12px));
+  box-shadow: var(--oj-shadow);
+}
+
+html[data-oj-preset="tactical-hud"] .oj-topbar,
+html[data-oj-preset="tactical-hud"] .oj-sidebar {
+  border-radius: var(--oj-radius-md);
+}
+
+.oj-studio {
+  background: var(--oj-surface-elevated);
+  color: var(--oj-text);
+  border: 1px solid var(--oj-border);
+  border-radius: var(--oj-radius-lg);
+  box-shadow: var(--oj-shadow);
+}

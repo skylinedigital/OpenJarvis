@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
+import { SaveToBrainButton } from '../components/Brain/SaveToBrainButton';
 import {
   AlertTriangle,
   Check,
@@ -604,6 +605,13 @@ export function ArgusPage() {
                     <p className="text-[11px] mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
                       {finding.status}
                     </p>
+                    <SaveToBrainButton
+                      title={finding.title}
+                      content={`${finding.priority}: ${finding.title}\n\n${finding.summary}`}
+                      type="finding"
+                      folder="argus"
+                      source="argus"
+                    />
                   </div>
                   <div className="flex gap-1 shrink-0">
                     {(['acknowledged', 'resolved', 'dismissed'] as const).map((status) => (

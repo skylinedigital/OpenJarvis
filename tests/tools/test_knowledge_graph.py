@@ -133,3 +133,24 @@ class TestKnowledgeGraph:
         kg.add_entity(Entity(entity_id="a", entity_type="test", name="A"))
         assert kg.entity_count() == 1
         kg.close()
+
+    def test_snapshot_omits_property_blobs(self, tmp_path):
+        kg = self._make_kg(tmp_path)
+        kg.add_entity(
+            Entity(
+                entity_id="secret",
+                entity_type="note",
+                name="Visible",
+                properties={"content": "top-secret-payload"},
+            )
+        )
+        kg.add_entity(Entity(entity_id="other", entity_type="note", name="Other"))
+        kg.add_relation(
+            Relation(source_id="secret", target_id="other", relation_type="links")
+        )
+        snap = kg.snapshot()
+        assert snap["nodes"][0]["label"] in {"Visible", "Other"}
+        assert all("properties" not in node for node in snap["nodes"])
+        assert "top-secret-payload" not in str(snap)
+        assert snap["edges"][0]["label"] == "links"
+        kg.close()

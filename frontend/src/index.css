@@ -1,7 +1,16 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/shadcn.css";
+@import "./styles/themes.css";
 @custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: var(--oj-radius-sm);
+  --radius-md: var(--oj-radius-md);
+  --radius-lg: var(--oj-radius-lg);
+  --radius-xl: var(--oj-radius-lg);
+  --font-sans: var(--oj-font-sans);
+}
 
 /*
  * OpenJarvis design tokens.

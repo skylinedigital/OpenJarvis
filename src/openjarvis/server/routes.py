@@ -95,7 +95,13 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     """
 
     def _is_caller_system_prompt(m: Message) -> bool:
-        return m.role == Role.SYSTEM and not m.metadata.get("memory_context")
+        if m.role != Role.SYSTEM or m.metadata.get("memory_context"):
+            return False
+        from openjarvis.server.brain_store import is_brain_memory_only
+
+        # A brain-only system message is server context, not caller grounding,
+        # so the identity prompt is still prepended beside it.
+        return not is_brain_memory_only(m.text)
 
     system_messages = [message for message in messages if message.role == Role.SYSTEM]
     caller_supplied_system = any(
@@ -247,6 +253,30 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         except Exception:
             logging.getLogger("openjarvis.server").debug(
                 "Memory context injection failed",
+                exc_info=True,
+            )
+
+    # Vault recall is separate from the vector memory backend. It runs whenever
+    # the brain has notes and auto_recall_chat is on (the default).
+    brain = getattr(request.app.state, "brain", None)
+    if brain is not None and request_body.messages:
+        try:
+            from openjarvis.server.brain_store import apply_chat_recall
+
+            recall_query = ""
+            for message in reversed(request_body.messages):
+                if message.role == "user" and message.content:
+                    recall_query = message.content
+                    break
+            if recall_query:
+                request_body.messages = apply_chat_recall(
+                    request_body.messages,
+                    recall_query,
+                    brain,
+                )
+        except Exception:
+            logging.getLogger("openjarvis.server").debug(
+                "Brain recall injection failed",
                 exc_info=True,
             )
 

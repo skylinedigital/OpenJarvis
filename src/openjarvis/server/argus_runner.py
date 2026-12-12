@@ -20,7 +20,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
-from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role
 from openjarvis.server.argus_store import (
     FALLBACK_MODEL,
@@ -372,6 +371,7 @@ class ArgusRunner:
             ),
             Message(role=Role.USER, content=task["prompt"]),
         ]
+        messages = self._with_brain_memory(messages, agent, project, task)
         started = time.time()
         store.update_task(task_id, status="running", started_at=started)
         primary = agent["primary_model"] or "gemini-3.1-flash-lite"
@@ -435,7 +435,8 @@ class ArgusRunner:
         if protocol["thinking_steps"]:
             protocol["thinking_steps"][-1]["duration_ms"] = elapsed_ms
         project_id = project["id"] if project else task.get("project_id")
-        for finding in protocol["findings"]:
+        findings = protocol["findings"]
+        for finding in findings:
             store.add_finding(
                 agent_id=agent["id"],
                 project_id=project_id,
@@ -451,21 +452,109 @@ class ArgusRunner:
             checklist=protocol["checklist_results"],
             thinking_summary=protocol["summary"],
         )
-        write_brain_note(
-            task_id=task_id,
-            agent=agent,
-            project=project,
-            summary=protocol["summary"],
-            checklist=protocol["checklist_results"],
-        )
         if task.get("batch_id"):
             try:
                 store.recount_batch(task["batch_id"])
             except KeyError:
                 logger.debug("Argus batch %s disappeared", task.get("batch_id"))
+        self._remember_in_brain(
+            agent,
+            project,
+            finished,
+            output,
+            findings,
+            summary=protocol["summary"],
+            checklist=protocol["checklist_results"],
+        )
         store.record_agent_run(agent["id"], success=True)
         finished["thinking_summary"] = protocol["summary"]
         return finished
+
+    def _with_brain_memory(
+        self,
+        messages: list[Message],
+        agent: dict[str, Any],
+        project: dict[str, Any] | None,
+        task: dict[str, Any],
+    ) -> list[Message]:
+        """Inject a short ``<brain_memory>`` block when the vault has a hit."""
+        try:
+            from openjarvis.server.brain_store import (
+                format_brain_memory,
+                get_brain_store,
+            )
+
+            brain = get_brain_store()
+            if not brain.get_settings().get("auto_recall_argus", True):
+                return messages
+            project_name = str(project.get("name") or "") if project else ""
+            agent_name = str(agent.get("name") or "")
+            query = f"{project_name} {agent_name} {task.get('prompt') or ''}"
+            hits = brain.recall(query=query, limit=5)
+            block = format_brain_memory(hits)
+            if not block:
+                return messages
+            system = messages[0]
+            if system.role == Role.SYSTEM:
+                updated = list(messages)
+                updated[0] = Message(
+                    role=Role.SYSTEM,
+                    content=f"{system.text}\n\n{block}",
+                    name=system.name,
+                    tool_calls=system.tool_calls,
+                    tool_call_id=system.tool_call_id,
+                    metadata=dict(system.metadata),
+                )
+                return updated
+            return [Message(role=Role.SYSTEM, content=block), *messages]
+        except Exception:
+            logger.debug("Argus brain recall skipped", exc_info=True)
+            return messages
+
+    def _remember_in_brain(
+        self,
+        agent: dict[str, Any],
+        project: dict[str, Any] | None,
+        task: dict[str, Any],
+        output: str,
+        findings: list[dict[str, Any]],
+        *,
+        summary: str = "",
+        checklist: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Append one interlinked Brain note after a run, especially for P0/P1.
+
+        The checklist counts and executive summary ride in that same note.
+        A second vault file would duplicate the write.
+        """
+        try:
+            from openjarvis.server.brain_store import get_brain_store
+
+            brain = get_brain_store()
+            notable = [
+                item
+                for item in findings
+                if str(item.get("priority") or "").upper() in {"P0", "P1"}
+            ]
+            if not brain.get_settings().get("auto_store_argus", True) and not notable:
+                return
+            store_all = brain.get_settings().get("auto_store_argus", True)
+            preface = []
+            if summary.strip():
+                preface.append(summary.strip())
+            if checklist is not None:
+                preface.append(_checklist_summary_line(checklist))
+            remembered = "\n\n".join([*preface, output]) if preface else output
+            brain.record_argus_memory(
+                project_name=str(project.get("name") or "") if project else "",
+                agent_name=str(agent.get("name") or ""),
+                prompt=_scrub_secrets(str(task.get("prompt") or "")),
+                output=_scrub_secrets(remembered),
+                findings=findings if store_all else notable,
+                task_id=str(task.get("id") or ""),
+            )
+        except Exception:
+            logger.debug("Argus brain memory skipped", exc_info=True)
 
     async def complete_with_fallback(
         self,
@@ -1023,48 +1112,17 @@ def parse_run_output(
     }
 
 
-def write_brain_note(
-    *,
-    task_id: str,
-    agent: dict[str, Any],
-    project: dict[str, Any] | None,
-    summary: str,
-    checklist: list[dict[str, Any]],
-) -> None:
-    """Write the synthesis and checklist counts into the Brain vault."""
+def _checklist_summary_line(checklist: list[dict[str, Any]]) -> str:
+    """One line of pass/warn/fail/pending counts for the Brain note."""
     counts = {"pass": 0, "warn": 0, "fail": 0, "pending": 0}
     for item in checklist:
         status = str(item.get("status") or "")
         if status in counts:
             counts[status] += 1
-    agent_name = str(agent.get("name") or agent.get("slug") or "agent")
-    venture = str((project or {}).get("name") or "venture")
-    body = (
-        "# Argus review\n\n"
-        f"Agent: {agent_name}\n\n"
-        f"Venture: {venture}\n\n"
-        f"Summary: {summary}\n\n"
+    return (
         f"Checklist: pass {counts['pass']}, warn {counts['warn']}, "
-        f"fail {counts['fail']}, pending {counts['pending']}.\n"
+        f"fail {counts['fail']}, pending {counts['pending']}."
     )
-    try:
-        root = get_config_dir() / "brain" / "argus"
-        root.mkdir(parents=True, exist_ok=True)
-        (root / f"{task_id}.md").write_text(body, encoding="utf-8")
-        memory = get_config_dir() / "MEMORY.md"
-        line = (
-            f"- Argus {agent_name} / {venture}: "
-            f"pass {counts['pass']}, warn {counts['warn']}, "
-            f"fail {counts['fail']}, pending {counts['pending']}. "
-            f"{summary[:240]}"
-        )
-        existing = (
-            memory.read_text(encoding="utf-8") if memory.exists() else "# Memory\n"
-        )
-        if line not in existing:
-            memory.write_text(existing.rstrip() + "\n" + line + "\n", encoding="utf-8")
-    except Exception:
-        logger.warning("Argus brain note was not written", exc_info=True)
 
 
 def _public_plan(plan: dict[str, Any]) -> dict[str, Any]:
@@ -1618,6 +1676,11 @@ def _is_provider_failure(exc: BaseException) -> bool:
     except ImportError:  # pragma: no cover
         return False
     return isinstance(exc, httpx.HTTPError)
+
+
+def _scrub_secrets(text: str) -> str:
+    """Redact credential-shaped fragments before they land in the vault."""
+    return _SECRET_RE.sub(lambda match: f"{match.group(1)}***", text or "")
 
 
 def _safe_error(exc: BaseException) -> str:

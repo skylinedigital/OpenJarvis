@@ -22,6 +22,7 @@ from openjarvis.server.analytics_routes import (
 from openjarvis.server.api_routes import include_all_routes
 from openjarvis.server.argus_routes import register_argus_routes
 from openjarvis.server.auth_routes import router as auth_router
+from openjarvis.server.brain_routes import register_brain_routes
 from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
 from openjarvis.server.dashboard import dashboard_router
@@ -29,11 +30,23 @@ from openjarvis.server.digest_routes import create_digest_router
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
 from openjarvis.server.thread_routes import router as thread_router
+from openjarvis.server.ui_theme_routes import router as ui_theme_router
 from openjarvis.server.upload_router import router as upload_router
 
 logger = logging.getLogger(__name__)
 _MANAGED_SHUTDOWN_GRACE_SECONDS = 0.25
 _MANAGED_SHUTDOWN_DRAIN_SECONDS = 10.0
+
+
+def _start_brain(app: FastAPI) -> None:
+    """Open the markdown vault so startup reindexes notes outside the repo."""
+    try:
+        from openjarvis.server.brain_store import get_brain_store
+
+        app.state.brain = get_brain_store()
+    except Exception as exc:
+        logger.debug("Brain init skipped: %s", exc)
+        app.state.brain = None
 
 
 def _start_argus_runtime(app: FastAPI) -> None:
@@ -512,8 +525,11 @@ def create_app(
     app.include_router(upload_router)
     app.include_router(research_router)
     app.include_router(analytics_router)
+    app.include_router(ui_theme_router)
     register_argus_routes(app)
+    register_brain_routes(app)
     include_all_routes(app)
+    _start_brain(app)
     _start_argus_runtime(app)
 
     # Restore SendBlue channel bindings from database on startup

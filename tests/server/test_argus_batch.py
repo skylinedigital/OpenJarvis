@@ -12,7 +12,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from openjarvis.core.paths import get_config_dir
 from openjarvis.server.argus_routes import router
 from openjarvis.server.argus_runner import (
     ArgusRunner,
@@ -24,6 +23,7 @@ from openjarvis.server.argus_runner import (
 )
 from openjarvis.server.argus_store import ArgusStore
 from openjarvis.server.auth_middleware import AuthMiddleware
+from openjarvis.server.brain_store import get_brain_store, reset_brain_store
 from tests.server.argus_support import sample_export
 
 API_KEY = "test-argus-key"
@@ -281,14 +281,19 @@ def test_protocol_parses_json_fences_and_markdown_markers(argus_home: Path):
         assert steps[0]["phase"] == "plan"
         results = store.list_checklist_results(task["id"])
         assert any(item["status"] == "pass" for item in results)
-        note = get_config_dir() / "brain" / "argus" / f"{task['id']}.md"
-        text = note.read_text(encoding="utf-8")
-        assert "pass " in text
+        reset_brain_store()
+        note = get_brain_store().get_note("argus/sample-beta")
+        assert note is not None
+        text = note["body"]
+        assert "Checklist: pass " in text
         assert "warn " in text
         assert "fail " in text
         assert "pending " in text
         assert "One issue needs a person." in text
+        duplicate = list((get_brain_store().vault / "argus").glob("*.md"))
+        assert len(duplicate) == 1
     finally:
+        reset_brain_store()
         store.close()
 
 
