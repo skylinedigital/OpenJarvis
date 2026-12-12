@@ -270,12 +270,26 @@ class IMAPConnector(GmailIMAPConnector):
         since: Optional[datetime] = None,
         cursor: Optional[str] = None,
     ) -> Iterator[Document]:
-        for doc in super().sync(since=since, cursor=cursor):
-            doc.source = self.connector_id
-            doc.doc_id = doc.doc_id.replace("gmail:", f"{self.connector_id}:", 1)
-            # A generic mailbox must not link every result to Gmail.
-            doc.url = ""
-            yield doc
+        # Close the upstream generator when this one is closed. A plain
+        # ``for`` loop does not run the parent's ``finally`` (IMAP logout)
+        # until garbage collection, so an early ``generator.close()`` would
+        # leave the mailbox session open.
+        upstream = super().sync(since=since, cursor=cursor)
+        try:
+            for doc in upstream:
+                doc.source = self.connector_id
+                doc.doc_id = doc.doc_id.replace(
+                    "gmail:",
+                    f"{self.connector_id}:",
+                    1,
+                )
+                # A generic mailbox must not link every result to Gmail.
+                doc.url = ""
+                yield doc
+        finally:
+            close = getattr(upstream, "close", None)
+            if close is not None:
+                close()
 
     def mcp_tools(self) -> list:
         """Do not expose Gmail-branded live tools for non-Gmail mailboxes."""

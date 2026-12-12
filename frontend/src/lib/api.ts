@@ -1413,3 +1413,205 @@ export async function setInferenceSource(
 export const stageInferenceSource = (
   src: InferenceSource & { apiKey?: string },
 ): Promise<void> => setInferenceSource(src, { pending: true });
+
+// ---------------------------------------------------------------------------
+// Argus portfolio control plane
+// ---------------------------------------------------------------------------
+
+export interface ArgusSummary {
+  agents: number;
+  active_ventures: number;
+  assignments: number;
+  open_findings: { P0: number; P1: number; P2: number };
+  pending_approvals: number;
+  today_spend_usd: number;
+  global_daily_budget_usd: number;
+  autonomy_enabled: boolean;
+}
+
+export interface ArgusAgent {
+  id: string;
+  slug: string;
+  name: string;
+  role: string;
+  system_prompt: string;
+  glyph: string;
+  color: string;
+  domain: string;
+  default_interval_ms: number;
+  cron_expr: string;
+  primary_model: string;
+  fallback_model: string;
+  max_daily_spend_usd: number;
+  consecutive_failure_limit: number;
+  consecutive_failures: number;
+  requires_approval: boolean;
+  is_enabled: boolean;
+  status: string;
+  last_run_at: number | null;
+  notes: string;
+}
+
+export interface ArgusProject {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  url: string;
+  health_score: number | null;
+  is_active: boolean;
+  notes: string;
+  tags: string[];
+}
+
+export interface ArgusAssignment {
+  id: string;
+  agent_id: string;
+  project_id: string;
+  agent_slug: string;
+  agent_name: string;
+  project_slug: string;
+  project_name: string;
+  project_category: string;
+  priority: number;
+  is_active: boolean;
+}
+
+export interface ArgusTask {
+  id: string;
+  agent_id: string;
+  project_id: string | null;
+  prompt: string;
+  status: string;
+  requires_approval: boolean;
+  model_used: string;
+  provider_used: string;
+  fallback_used: boolean;
+  output_text: string;
+  error_text: string;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+}
+
+export interface ArgusFinding {
+  id: string;
+  agent_id: string | null;
+  project_id: string | null;
+  task_id: string | null;
+  priority: 'P0' | 'P1' | 'P2' | string;
+  title: string;
+  summary: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ArgusSettings {
+  values: {
+    autonomy_enabled: boolean;
+    global_daily_budget_usd: number;
+    max_queue_depth_per_agent: number;
+    max_tasks_per_cycle: number;
+    task_timeout_minutes: number;
+  };
+  items: Array<{ key: string; value: unknown; description: string; updated_at: number | null }>;
+}
+
+async function argusRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await apiFetch(path, { ...init, headers, credentials: 'include' });
+  if (!res.ok) {
+    let detail = `Argus request failed (${res.status})`;
+    try {
+      const data = await res.json() as { detail?: string };
+      if (data?.detail) detail = String(data.detail);
+    } catch {
+      // The body is not JSON. Keep the status-based message.
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function fetchArgusSummary(): Promise<ArgusSummary> {
+  return argusRequest<ArgusSummary>('/v1/argus/summary');
+}
+
+export function fetchArgusAgents(): Promise<ArgusAgent[]> {
+  return argusRequest<{ agents: ArgusAgent[] }>('/v1/argus/agents').then((data) => data.agents);
+}
+
+export function patchArgusAgent(agentId: string, updates: Partial<ArgusAgent>): Promise<ArgusAgent> {
+  return argusRequest<ArgusAgent>(`/v1/argus/agents/${agentId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export function runArgusAgent(agentId: string, projectId?: string): Promise<ArgusTask> {
+  return argusRequest<ArgusTask>(`/v1/argus/agents/${agentId}/run`, {
+    method: 'POST',
+    body: JSON.stringify(projectId ? { project_id: projectId } : {}),
+  });
+}
+
+export function fetchArgusProjects(): Promise<ArgusProject[]> {
+  return argusRequest<{ projects: ArgusProject[] }>('/v1/argus/projects').then((data) => data.projects);
+}
+
+export function fetchArgusAssignments(): Promise<ArgusAssignment[]> {
+  return argusRequest<{ assignments: ArgusAssignment[] }>('/v1/argus/assignments').then(
+    (data) => data.assignments,
+  );
+}
+
+export function fetchArgusTasks(): Promise<ArgusTask[]> {
+  return argusRequest<{ tasks: ArgusTask[] }>('/v1/argus/tasks?limit=100').then((data) => data.tasks);
+}
+
+export function approveArgusTask(taskId: string): Promise<ArgusTask> {
+  return argusRequest<ArgusTask>(`/v1/argus/tasks/${taskId}/approve`, { method: 'POST' });
+}
+
+export function cancelArgusTask(taskId: string): Promise<ArgusTask> {
+  return argusRequest<ArgusTask>(`/v1/argus/tasks/${taskId}/cancel`, { method: 'POST' });
+}
+
+export function fetchArgusFindings(): Promise<ArgusFinding[]> {
+  return argusRequest<{ findings: ArgusFinding[] }>('/v1/argus/findings?limit=200').then(
+    (data) => data.findings,
+  );
+}
+
+export function patchArgusFinding(
+  findingId: string,
+  updates: Partial<Pick<ArgusFinding, 'status' | 'priority' | 'title' | 'summary'>>,
+): Promise<ArgusFinding> {
+  return argusRequest<ArgusFinding>(`/v1/argus/findings/${findingId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export function fetchArgusSettings(): Promise<ArgusSettings> {
+  return argusRequest<ArgusSettings>('/v1/argus/settings');
+}
+
+export function patchArgusSettings(
+  updates: Partial<ArgusSettings['values']>,
+): Promise<ArgusSettings> {
+  return argusRequest<ArgusSettings>('/v1/argus/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
