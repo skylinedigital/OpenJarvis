@@ -33,6 +33,26 @@ _MINIMAX_PREFIXES = ("MiniMax-",)
 # below — otherwise "atlascloud/openai/gpt-4.1-mini" is sent to OpenRouter.
 _ATLASCLOUD_PREFIX = "atlascloud/"
 
+# Models the hosted picker offers when OPENJARVIS_CLOUD_MODELS is unset.
+_DEFAULT_CLOUD_MODELS: dict[str, tuple[str, ...]] = {
+    "openai": ("gpt-4o", "gpt-4o-mini", "gpt-4.1", "o4-mini", "gpt-5"),
+    "anthropic": (
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-haiku-4-5",
+    ),
+    "google": (
+        "gemini-3.8-flash",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+    ),
+}
+_PROVIDER_LABELS = {
+    "openai": "GPT",
+    "anthropic": "Claude",
+    "google": "Gemini",
+}
+
 # HuggingFace orgs that host local-only quantised models — never route to cloud.
 _LOCAL_HF_ORGS = (
     "mlx-community/",
@@ -72,6 +92,100 @@ def _load_keys() -> dict[str, str]:
         if val:
             keys[name] = val
     return keys
+
+
+def _openai_omits_temperature(model: str) -> bool:
+    """Reasoning and newer GPT models 400 when temperature is sent.
+
+    ``o1`` / ``o3`` / ``o4`` and the ``gpt-5`` family only accept the provider
+    default. Omitting the field is safer than guessing that default.
+    """
+    name = model.lower().rsplit("/", 1)[-1]
+    return name.startswith(("o1", "o3", "o4", "gpt-5"))
+
+
+def openai_chat_payload(
+    model: str,
+    messages: Sequence[Message],
+    temperature: float,
+    max_tokens: int,
+    *,
+    native_openai: bool,
+) -> dict[str, Any]:
+    """Build a chat-completions body that newer OpenAI models will accept.
+
+    The native OpenAI API wants ``max_completion_tokens``. Sending the legacy
+    ``max_tokens`` field, or a temperature on a reasoning model, returns 400.
+    OpenAI-compatible proxies (OpenRouter, MiniMax, Atlas) keep ``max_tokens``.
+    """
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": _to_openai_msgs(messages),
+        "stream": True,
+    }
+    if native_openai:
+        payload["max_completion_tokens"] = max_tokens
+        if not _openai_omits_temperature(model):
+            payload["temperature"] = temperature
+    else:
+        payload["max_tokens"] = max_tokens
+        payload["temperature"] = temperature
+    return payload
+
+
+def configured_cloud_models() -> dict[str, list[str]]:
+    """Model lists for GPT, Claude, and Gemini.
+
+    ``OPENJARVIS_CLOUD_MODELS`` replaces a provider's defaults. It is either a
+    JSON object or ``openai=gpt-4o,gpt-5;anthropic=claude-sonnet-4-6``.
+    """
+    catalog = {key: list(values) for key, values in _DEFAULT_CLOUD_MODELS.items()}
+    raw = os.environ.get("OPENJARVIS_CLOUD_MODELS", "").strip()
+    if not raw:
+        return catalog
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return catalog
+        if isinstance(parsed, dict):
+            for key in catalog:
+                models = parsed.get(key)
+                if isinstance(models, list):
+                    catalog[key] = [
+                        str(item).strip() for item in models if str(item).strip()
+                    ]
+        return catalog
+    for part in raw.split(";"):
+        if "=" not in part:
+            continue
+        provider, _, models = part.partition("=")
+        provider = provider.strip().lower()
+        if provider not in catalog:
+            continue
+        catalog[provider] = [item.strip() for item in models.split(",") if item.strip()]
+    return catalog
+
+
+def cloud_provider_catalog() -> dict[str, Any]:
+    """Boolean key readiness plus the model catalog for the web picker."""
+    keys = _load_keys()
+    models = configured_cloud_models()
+    ready = {
+        "openai": bool(keys.get("OPENAI_API_KEY")),
+        "anthropic": bool(keys.get("ANTHROPIC_API_KEY")),
+        "google": bool(keys.get("GEMINI_API_KEY") or keys.get("GOOGLE_API_KEY")),
+    }
+    providers = [
+        {
+            "id": provider_id,
+            "label": _PROVIDER_LABELS[provider_id],
+            "ready": ready[provider_id],
+            "models": models[provider_id],
+        }
+        for provider_id in ("openai", "anthropic", "google")
+    ]
+    return {"providers": providers}
 
 
 def get_provider(model: str) -> str | None:
@@ -172,19 +286,21 @@ async def _stream_openai(
     max_tokens: int,
     base_url: str = "https://api.openai.com/v1",
     api_key_name: str = "OPENAI_API_KEY",
+    *,
+    native_openai: bool = False,
 ) -> AsyncIterator[str]:
     keys = _load_keys()
     api_key = keys.get(api_key_name, "")
     if not api_key:
         raise ValueError(f"{api_key_name} not set — add it in the Cloud Models tab")
 
-    payload = {
-        "model": model,
-        "messages": _to_openai_msgs(messages),
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": True,
-    }
+    payload = openai_chat_payload(
+        model,
+        messages,
+        temperature,
+        max_tokens,
+        native_openai=native_openai,
+    )
 
     async with httpx.AsyncClient(timeout=180) as client:
         async with client.stream(
@@ -381,7 +497,13 @@ async def stream_cloud(
     provider = get_provider(model)
 
     if provider == "openai":
-        async for token in _stream_openai(model, messages, temperature, max_tokens):
+        async for token in _stream_openai(
+            model,
+            messages,
+            temperature,
+            max_tokens,
+            native_openai=True,
+        ):
             yield token
 
     elif provider == "anthropic":

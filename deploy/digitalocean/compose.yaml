@@ -1,0 +1,45 @@
+# Production DigitalOcean droplet: Caddy terminates HTTPS and proxies to
+# Jarvis on the compose network. Port 8000 is not published. There is no
+# Ollama service — inference is cloud-only and the image is pulled from GHCR.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      jarvis:
+        condition: service_healthy
+
+  jarvis:
+    image: ${OPENJARVIS_IMAGE:-ghcr.io/skylinedigital/openjarvis:latest}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      OPENJARVIS_HOME: /home/openjarvis/.openjarvis
+      OPENJARVIS_HOSTED_MODE: "true"
+    volumes:
+      - /mnt/openjarvis:/home/openjarvis/.openjarvis
+    command:
+      - serve
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --engine
+      - cloud
+      - --model
+      - ${DEFAULT_MODEL:-gpt-4o}
+
+volumes:
+  caddy_data:
+  caddy_config:

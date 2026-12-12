@@ -4,6 +4,8 @@ import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch } from '../../lib/sse';
 import { fetchSavings } from '../../lib/api';
+import { isHostedMode, rememberComposerDraft, takeUnsentDraft } from '../../lib/hosted';
+import { syncConversation } from '../../lib/threads-sync';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
@@ -155,6 +157,15 @@ export function InputArea() {
       await startRecording();
     }
   }, [speechState, startRecording, stopRecording]);
+
+  useEffect(() => {
+    const draft = takeUnsentDraft();
+    if (draft) setInput(draft);
+  }, []);
+
+  useEffect(() => {
+    rememberComposerDraft(input);
+  }, [input]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -520,6 +531,9 @@ export function InputArea() {
         message: `Response: ${accumulatedContent.length} chars`,
       });
       abortRef.current = null;
+      if (isHostedMode()) {
+        syncConversation(convId).catch(() => {});
+      }
 
       // Research path updates session counters optimistically from the
       // `done` event's usage payload — re-fetching here would overwrite
@@ -554,7 +568,16 @@ export function InputArea() {
   };
 
   return (
-    <div className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
+    <div
+      className="sticky bottom-0 z-10 px-4 pt-2"
+      style={{
+        maxWidth: 'var(--chat-max-width)',
+        margin: '0 auto',
+        width: '100%',
+        paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+        background: 'var(--color-bg)',
+      }}
+    >
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button
@@ -609,7 +632,7 @@ export function InputArea() {
         {isCurrentChatStreaming ? (
           <button
             onClick={stopStreaming}
-            className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer"
+            className="h-11 w-11 inline-flex items-center justify-center rounded-xl transition-colors shrink-0 cursor-pointer"
             style={{ background: 'var(--color-error)', color: 'var(--color-on-accent)' }}
             title="Stop generating"
           >
@@ -627,7 +650,7 @@ export function InputArea() {
               onClick={sendMessage}
               disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
-              className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
+              className="h-11 w-11 inline-flex items-center justify-center rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
                 background: input.trim() ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
                 color: input.trim() ? 'white' : 'var(--color-text-tertiary)',

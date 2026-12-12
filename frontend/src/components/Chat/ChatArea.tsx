@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router';
+import { CompareBoard } from './CompareBoard';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
@@ -17,6 +18,7 @@ function getGreeting(): string {
 }
 
 export function ChatArea() {
+  const compareMode = useAppStore((s) => s.compareMode);
   const activeId = useAppStore((s) => s.activeId);
   const messages = useAppStore((s) => s.messages);
   const streamState = useAppStore((s) => s.streamState);
@@ -131,6 +133,14 @@ export function ChatArea() {
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
+
+  if (compareMode) {
+    return (
+      <div className="flex h-full w-full min-h-0 min-w-0 overflow-hidden">
+        <CompareBoard />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full">

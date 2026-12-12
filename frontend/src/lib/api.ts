@@ -1,4 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
+import { isHostedMode, notifyUnauthorized } from './hosted';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
@@ -83,6 +84,9 @@ export const getBase = (): string => {
 // same settings blob as the API URL, with an optional build-time env override.
 // Returns '' when unset, so a keyless local server keeps working unchanged.
 export const getApiKey = (): string => {
+  // Hosted mode authenticates with the owner session cookie. A build-time
+  // VITE_OPENJARVIS_API_KEY would otherwise leak into every browser.
+  if (isHostedMode()) return '';
   try {
     const raw = localStorage.getItem('openjarvis-settings');
     if (raw) {
@@ -147,8 +151,153 @@ export const apiFetch = async (
   const headers = authHeaders(
     (init.headers as Record<string, string> | undefined) ?? {},
   );
-  return fetch(url, { ...init, headers });
+  const response = await fetch(
+    url,
+    isHostedMode() ? { ...init, headers, credentials: 'include' } : { ...init, headers },
+  );
+  if (response.status === 401) notifyUnauthorized();
+  return response;
 };
+
+export interface AuthSession {
+  authenticated: boolean;
+  hosted: boolean;
+}
+
+export async function fetchAuthSession(): Promise<AuthSession> {
+  const base = getBase();
+  try {
+    const response = await fetch(`${base}/auth/session`, { credentials: 'include' });
+    if (!response.ok) return { authenticated: false, hosted: false };
+    const data = await response.json() as Partial<AuthSession>;
+    return { authenticated: !!data.authenticated, hosted: !!data.hosted };
+  } catch {
+    return { authenticated: false, hosted: false };
+  }
+}
+
+export async function loginOwner(passphrase: string): Promise<void> {
+  const base = getBase();
+  const response = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passphrase }),
+  });
+  if (!response.ok) {
+    let detail = 'Sign-in failed';
+    try {
+      const body = await response.json() as { detail?: string };
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      // Keep the generic message when the body is not JSON.
+    }
+    throw new Error(detail);
+  }
+}
+
+export async function logoutOwner(): Promise<void> {
+  const base = getBase();
+  await fetch(`${base}/auth/logout`, {
+    method: 'POST',
+    credentials: 'include',
+  });
+}
+
+export interface CloudProviderInfo {
+  id: string;
+  label: string;
+  ready: boolean;
+  models: string[];
+}
+
+export async function fetchCloudProviders(): Promise<CloudProviderInfo[]> {
+  const response = await apiFetch('/v1/cloud/providers');
+  if (!response.ok) throw new Error(`Cloud providers failed: ${response.status}`);
+  const data = await response.json() as { providers?: CloudProviderInfo[] };
+  return data.providers ?? [];
+}
+
+export interface ServerThreadMessage {
+  id: string;
+  role: string;
+  content: string;
+  model?: string;
+  created_at?: number;
+}
+
+export interface ServerThread {
+  id: string;
+  title: string;
+  model: string;
+  parent_id?: string | null;
+  created_at: number;
+  updated_at: number;
+  messages?: ServerThreadMessage[];
+  message_count?: number;
+}
+
+async function readThread(response: Response, action: string): Promise<ServerThread> {
+  if (!response.ok) throw new Error(`${action} failed: ${response.status}`);
+  return response.json() as Promise<ServerThread>;
+}
+
+export async function listThreads(): Promise<ServerThread[]> {
+  const response = await apiFetch('/api/threads');
+  if (!response.ok) throw new Error(`Threads failed: ${response.status}`);
+  const data = await response.json() as { threads?: ServerThread[] };
+  return data.threads ?? [];
+}
+
+export async function createThread(body: {
+  id?: string;
+  title?: string;
+  model?: string;
+}): Promise<ServerThread> {
+  return readThread(await apiFetch('/api/threads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }), 'Create thread');
+}
+
+export async function getThread(id: string): Promise<ServerThread> {
+  return readThread(
+    await apiFetch(`/api/threads/${encodeURIComponent(id)}`),
+    'Thread',
+  );
+}
+
+export async function appendThreadMessage(id: string, message: {
+  id?: string;
+  role: string;
+  content: string;
+  model?: string;
+}): Promise<ServerThread> {
+  return readThread(await apiFetch(`/api/threads/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(message),
+  }), 'Append');
+}
+
+export async function branchThread(id: string, body: {
+  message_id?: string;
+  message: { role: string; content: string; model?: string };
+}): Promise<ServerThread> {
+  return readThread(await apiFetch(`/api/threads/${encodeURIComponent(id)}/branch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }), 'Branch');
+}
+
+export async function deleteThread(id: string): Promise<void> {
+  const response = await apiFetch(`/api/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Delete failed: ${response.status}`);
+  }
+}
 
 async function tauriInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');

@@ -1,0 +1,65 @@
+name: Publish container image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The droplet pulls this image. It must never compile the Rust extension.
+      - name: Resolve GHCR tags
+        id: tags
+        run: |
+          {
+            echo "ghcr.io/skylinedigital/openjarvis:${GITHUB_SHA}"
+            if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+              echo "ghcr.io/skylinedigital/openjarvis:latest"
+            fi
+            case "${GITHUB_REF}" in
+              refs/tags/v*)
+                echo "ghcr.io/skylinedigital/openjarvis:${GITHUB_REF#refs/tags/}"
+                ;;
+            esac
+          } > "${RUNNER_TEMP}/image-tags"
+          {
+            echo "list<<EOF"
+            cat "${RUNNER_TEMP}/image-tags"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/skylinedigital/OpenJarvis
+            org.opencontainers.image.title=openjarvis
