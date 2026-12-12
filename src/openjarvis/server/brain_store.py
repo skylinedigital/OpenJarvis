@@ -443,6 +443,48 @@ class BrainStore:
             row = self._conn.execute("SELECT COUNT(*) AS n FROM brain_notes").fetchone()
         return int(row["n"]) if row else 0
 
+    def storage_health(self) -> dict[str, Any]:
+        """Row counts for SQLite notes, the FTS5 index, and vault files."""
+        fts_rows = 0
+        fts_ok = False
+        with self._lock:
+            note_rows = int(
+                self._conn.execute("SELECT COUNT(*) AS n FROM brain_notes").fetchone()[
+                    "n"
+                ]
+            )
+            recent = [
+                {
+                    "slug": str(row["slug"]),
+                    "title": str(row["title"]),
+                    "updated_at": str(row["updated_at"]),
+                }
+                for row in self._conn.execute(
+                    """
+                    SELECT slug, title, updated_at FROM brain_notes
+                    ORDER BY updated_at DESC LIMIT 8
+                    """
+                )
+            ]
+            try:
+                fts_rows = int(
+                    self._conn.execute(
+                        "SELECT COUNT(*) AS n FROM brain_notes_fts"
+                    ).fetchone()["n"]
+                )
+                fts_ok = True
+            except sqlite3.Error:
+                fts_ok = False
+        vault_files = len(self._iter_note_files())
+        return {
+            "note_rows": note_rows,
+            "fts_rows": fts_rows,
+            "vault_files": vault_files,
+            "fts_healthy": fts_ok and fts_rows == note_rows,
+            "vault_healthy": vault_files == note_rows,
+            "recent": recent,
+        }
+
     # ------------------------------------------------------------------
     # Recall and graph
     # ------------------------------------------------------------------

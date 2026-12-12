@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Brain, Pin, Plus, RefreshCw, Search } from 'lucide-react';
@@ -38,6 +39,9 @@ const TYPE_COLOR: Record<string, string> = {
 };
 
 export function BrainPage() {
+  const [params] = useSearchParams();
+  const noteParam = params.get('note');
+  const openedNote = useRef<string | null>(null);
   const [summary, setSummary] = useState<BrainSummary | null>(null);
   const [notes, setNotes] = useState<BrainNote[]>([]);
   const [graph, setGraph] = useState<{ nodes: BrainGraphNode[]; edges: BrainGraphEdge[]; stats: BrainStats } | null>(null);
@@ -75,6 +79,13 @@ export function BrainPage() {
     });
     return () => { cancelled = true; };
   }, [reload]);
+
+  useEffect(() => {
+    if (!noteParam || openedNote.current === noteParam) return;
+    if (!notes.some((note) => note.slug === noteParam)) return;
+    openedNote.current = noteParam;
+    void openNote(noteParam);
+  }, [noteParam, notes]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
