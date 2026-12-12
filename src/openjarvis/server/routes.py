@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import threading
 import uuid
@@ -1252,15 +1253,76 @@ async def _handle_stream(
     )
 
 
+def _preferred_default_model(request: Request) -> str:
+    """The model the chat picker should select before any engine listing.
+
+    ``DEFAULT_MODEL`` wins, then ``[intelligence] default_model``, then
+    ``app.state.default_model``. An empty value leaves the engine order alone.
+    """
+    env_model = os.environ.get("DEFAULT_MODEL", "").strip()
+    if env_model:
+        return env_model
+    config = getattr(request.app.state, "config", None)
+    intelligence = getattr(config, "intelligence", None) if config is not None else None
+    configured = getattr(intelligence, "default_model", "") if intelligence else ""
+    if isinstance(configured, str) and configured.strip():
+        return configured.strip()
+    state_default = getattr(request.app.state, "default_model", "")
+    if isinstance(state_default, str) and state_default.strip():
+        return state_default.strip()
+    return ""
+
+
+def _keyed_cloud_model_ids() -> list[str]:
+    """Catalog models for providers that already have an API key.
+
+    The lists come from :func:`configured_cloud_models` and a single
+    OpenRouter alias. Nothing here calls a provider.
+    """
+    from openjarvis.server.cloud_router import _load_keys, configured_cloud_models
+
+    keys = _load_keys()
+    catalog = configured_cloud_models()
+    model_ids: list[str] = []
+    if keys.get("OPENAI_API_KEY"):
+        model_ids.extend(catalog.get("openai", []))
+    if keys.get("ANTHROPIC_API_KEY"):
+        model_ids.extend(catalog.get("anthropic", []))
+    if keys.get("GEMINI_API_KEY") or keys.get("GOOGLE_API_KEY"):
+        model_ids.extend(catalog.get("google", []))
+    if keys.get("OPENROUTER_API_KEY"):
+        model_ids.append("openrouter/auto")
+    return model_ids
+
+
+def _model_owner(engine: Any, model_id: str, *, forced_cloud: set[str]) -> str:
+    """Provider name for a direct cloud id, otherwise the serving engine."""
+    from openjarvis.server.cloud_router import get_provider
+
+    if model_id in forced_cloud:
+        provider = get_provider(model_id)
+        if provider:
+            return provider
+    engine_key = _engine_key_for_model(engine, model_id)
+    if engine_key in ("litellm", "nim"):
+        return engine_key
+    return "openjarvis"
+
+
 @router.get("/v1/models")
 async def list_models(request: Request) -> ModelListResponse:
-    """List selectable engine models for the installed-model picker.
+    """List selectable models for the installed-model picker.
 
-    Direct cloud models live in the Cloud Models tab. Models advertised by a
-    configured LiteLLM engine remain here because LiteLLM owns their routing
-    and may use provider-qualified IDs that resemble OpenRouter IDs.
+    Direct cloud models are included when their API key is set, using the
+    local catalog rather than an unauthenticated provider call. A configured
+    default is always first so the chat UI does not send its first request
+    to whatever a local or NIM engine happened to advertise.
     """
-    from openjarvis.server.cloud_router import is_cloud_model, list_local_models
+    from openjarvis.server.cloud_router import (
+        get_provider,
+        is_cloud_model,
+        list_local_models,
+    )
 
     # Prefer engine.list_models() so mock engines work in tests.
     # Filter out direct-cloud model IDs that may appear via MultiEngine, but
@@ -1283,26 +1345,48 @@ async def list_models(request: Request) -> ModelListResponse:
     # memory/retrieval via the embedder path; putting them in /v1/models made
     # the UI auto-select nomic-embed-text and fail every generation with 400.
     model_ids = [m for m in model_ids if not is_embed_only_model(m)]
+    cloud_ids = [
+        model_id
+        for model_id in _keyed_cloud_model_ids()
+        if model_id and not is_embed_only_model(model_id)
+    ]
+    preferred = _preferred_default_model(request)
+    if preferred and is_embed_only_model(preferred):
+        preferred = ""
 
-    # Put the server's configured model first. The web UI auto-selects
-    # chatModels[0] when it has no stored preference, so without this the
-    # picker lands on whatever the engine happens to list first (e.g. a 1B
-    # model) instead of [intelligence] default_model.
-    active_model = getattr(request.app.state, "model", "")
-    if active_model and active_model in model_ids:
-        model_ids = [active_model] + [m for m in model_ids if m != active_model]
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _add(model_id: str) -> None:
+        if not model_id or model_id in seen:
+            return
+        seen.add(model_id)
+        ordered.append(model_id)
+
+    if preferred:
+        _add(preferred)
+    for model_id in cloud_ids:
+        _add(model_id)
+    for model_id in model_ids:
+        _add(model_id)
+
+    # Without an explicit default, keep the server's active model first when
+    # the engine actually offers it. The web UI auto-selects chatModels[0].
+    active_model = getattr(request.app.state, "model", "") or ""
+    if not preferred and isinstance(active_model, str) and active_model in seen:
+        ordered = [active_model] + [mid for mid in ordered if mid != active_model]
+
+    forced_cloud = set(cloud_ids)
+    if preferred and get_provider(preferred):
+        forced_cloud.add(preferred)
 
     return ModelListResponse(
         data=[
             ModelObject(
                 id=mid,
-                owned_by=(
-                    _engine_key_for_model(engine, mid)
-                    if _engine_key_for_model(engine, mid) in ("litellm", "nim")
-                    else "openjarvis"
-                ),
+                owned_by=_model_owner(engine, mid, forced_cloud=forced_cloud),
             )
-            for mid in model_ids
+            for mid in ordered
         ],
     )
 
