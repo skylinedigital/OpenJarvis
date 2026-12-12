@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { ThemeQuickSwitch } from '../components/ThemeStudio/ThemeStudio';
 import { loginOwner } from '../lib/api';
 import { setHostedMode } from '../lib/hosted';
 
@@ -29,9 +30,12 @@ export function LoginPage() {
 
   return (
     <div
-      className="min-h-dvh flex items-center justify-center px-4"
+      className="min-h-dvh flex items-center justify-center px-4 relative"
       style={{ background: 'var(--color-bg)' }}
     >
+      <div className="absolute top-3 right-3">
+        <ThemeQuickSwitch />
+      </div>
       <form
         onSubmit={submit}
         className="w-full max-w-sm rounded-2xl p-6"

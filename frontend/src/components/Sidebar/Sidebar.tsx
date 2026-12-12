@@ -1,26 +1,16 @@
 import { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router';
 import {
-  MessageSquare,
   Plus,
-  BarChart3,
-  Settings,
   Search,
   PanelLeftClose,
   PanelLeft,
   Cpu,
-  Rocket,
-  Bot,
-  Sun,
-  Moon,
-  Monitor,
   Loader2,
-  ScrollText,
-  Database,
-  Radar,
-  Brain,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
+import { ThemeQuickSwitch } from '../ThemeStudio/ThemeStudio';
+import { PRIMARY_NAV } from '../nav';
 import { useAppStore } from '../../lib/store';
 
 export function Sidebar() {
@@ -37,12 +27,6 @@ export function Sidebar() {
   const modelLoading = useAppStore((s) => s.modelLoading);
   const deepResearch = useAppStore((s) => s.deepResearch);
 
-  const settings = useAppStore((s) => s.settings);
-  const updateSettings = useAppStore((s) => s.updateSettings);
-
-  const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor;
-  const nextTheme = settings.theme === 'light' ? 'dark' : settings.theme === 'dark' ? 'system' : 'light';
-
   const messages = useAppStore((s) => s.messages);
   const handleNewChat = () => {
     // Don't create a new chat if the current one is empty
@@ -54,69 +38,44 @@ export function Sidebar() {
     navigate('/');
   };
 
-  const navItems = [
-    { path: '/', icon: MessageSquare, label: 'Chat' },
-    { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-    { path: '/data-sources', icon: Database, label: 'Data Sources' },
-    { path: '/agents', icon: Bot, label: 'Agents' },
-    { path: '/argus', icon: Radar, label: 'Argus' },
-    { path: '/brain', icon: Brain, label: 'Brain' },
-    { path: '/logs', icon: ScrollText, label: 'Logs' },
-    { path: '/settings', icon: Settings, label: 'Settings' },
-    { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ];
-
   return (
     <>
       {/* Collapse button when sidebar is closed */}
       {!sidebarOpen && (
-        <button
-          onClick={toggleSidebar}
-          className="fixed top-2 left-2 z-30 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer"
-          style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
-          onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
-          onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--color-bg-secondary)')}
-        >
-          <PanelLeft size={18} />
-        </button>
+        <div className="fixed top-2 left-2 z-30 flex items-center gap-1">
+          <button
+            onClick={toggleSidebar}
+            className="min-h-11 min-w-11 inline-flex items-center justify-center cursor-pointer"
+            style={{
+              color: 'var(--color-text-secondary)',
+              background: 'var(--color-bg-secondary)',
+              borderRadius: 'var(--oj-radius-md)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <PanelLeft size={18} />
+          </button>
+          <ThemeQuickSwitch />
+        </div>
       )}
 
       <aside
-        className={`
-          flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden
-          fixed md:relative z-30
-          ${sidebarOpen ? 'w-[260px]' : 'w-0'}
-        `}
-        style={{
-          background: 'var(--color-sidebar)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          borderRight: sidebarOpen ? '1px solid var(--color-border)' : 'none',
-        }}
+        className={`oj-sidebar oj-chrome flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden fixed md:relative z-30 ${sidebarOpen ? '' : 'is-collapsed'}`}
+        style={{ width: sidebarOpen ? 'var(--oj-sidebar-width)' : 0 }}
       >
-        <div className="flex flex-col h-full w-[260px]">
+        <div className="flex flex-col h-full" style={{ width: 'var(--oj-sidebar-width)' }}>
           {/* Header */}
           <div className="flex items-center justify-between px-3 pt-3 pb-2">
             <button
               onClick={toggleSidebar}
-              className="p-2 rounded-lg transition-colors cursor-pointer"
-              style={{ color: 'var(--color-text-secondary)' }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              className="p-2 cursor-pointer"
+              style={{ color: 'var(--color-text-secondary)', background: 'transparent', border: 'none', borderRadius: 'var(--oj-radius-sm)' }}
             >
               <PanelLeftClose size={18} />
             </button>
+            <span className="oj-wordmark text-sm" style={{ color: 'var(--color-text)' }}>OpenJarvis</span>
             <div className="flex items-center gap-1">
-              <button
-                onClick={() => updateSettings({ theme: nextTheme })}
-                className="p-2 rounded-lg transition-colors cursor-pointer"
-                style={{ color: 'var(--color-text-secondary)' }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                title={`Theme: ${settings.theme} (click for ${nextTheme})`}
-              >
-                <ThemeIcon size={16} />
-              </button>
+              <ThemeQuickSwitch />
               <button
                 onClick={handleNewChat}
                 className="p-2 rounded-lg transition-colors cursor-pointer"
@@ -197,11 +156,13 @@ export function Sidebar() {
 
           {/* Bottom nav */}
           <nav className="px-2 pb-3 pt-2 flex flex-col gap-0.5" style={{ borderTop: '1px solid var(--color-border)' }}>
-            {navItems.map((item) => {
+            {PRIMARY_NAV.map((item) => {
               const isActive = location.pathname === item.path;
               return (
                 <button
                   key={item.path}
+                  type="button"
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => navigate(item.path)}
                   className="relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors w-full text-left cursor-pointer"
                   style={{

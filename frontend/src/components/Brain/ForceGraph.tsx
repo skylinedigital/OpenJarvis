@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { BrainGraphEdge, BrainGraphNode } from '../../lib/brain-api';
+import { readGraphPalette } from '../../lib/theme';
 
 const TYPE_COLOR: Record<string, string> = {
   note: '#71717a',
@@ -135,8 +136,13 @@ export function ForceGraph({ nodes, edges, selected, onSelect }: Props) {
 
   function draw(context: CanvasRenderingContext2D, width: number, height: number) {
     const ratio = window.devicePixelRatio || 1;
+    const palette = readGraphPalette(getComputedStyle(document.documentElement));
+    const font = getComputedStyle(document.documentElement).getPropertyValue('--oj-font-sans').trim()
+      || 'system-ui, sans-serif';
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
+    context.fillStyle = palette.background;
+    context.fillRect(0, 0, width, height);
     const view = viewRef.current;
     context.save();
     context.translate(width / 2 + view.x, height / 2 + view.y);
@@ -151,31 +157,27 @@ export function ForceGraph({ nodes, edges, selected, onSelect }: Props) {
       context.beginPath();
       context.moveTo(a.x, a.y);
       context.lineTo(b.x, b.y);
-      context.strokeStyle = edge.kind === 'wikilink'
-        ? (hot ? 'rgba(8,145,178,0.85)' : 'rgba(113,113,122,0.45)')
-        : (hot ? 'rgba(245,158,11,0.7)' : 'rgba(113,113,122,0.18)');
-      context.lineWidth = hot ? 1.6 : 1;
+      context.strokeStyle = hot
+        ? (edge.kind === 'wikilink' ? palette.node : palette.muted)
+        : palette.edge;
+      context.lineWidth = hot ? 1.8 : 1.15;
       context.stroke();
     }
     for (const node of simRef.current) {
-      const color = TYPE_COLOR[node.type] || TYPE_COLOR.note;
+      const color = TYPE_COLOR[node.type] || palette.muted;
       const active = node.slug === selected || node.slug === hover;
       context.beginPath();
       context.arc(node.x, node.y, active ? 9 : 6, 0, Math.PI * 2);
       context.fillStyle = color;
       context.fill();
-      if (node.pinned) {
-        context.strokeStyle = '#fafafa';
-        context.lineWidth = 1.5;
-        context.stroke();
-      }
-      const surface = canvasRef.current;
-      const label = surface ? getComputedStyle(surface).color : '#18181b';
-      context.font = '12px ui-sans-serif, system-ui, sans-serif';
-      context.lineWidth = 3;
-      context.strokeStyle = getComputedStyle(document.body).backgroundColor || '#f9f9f9';
+      context.lineWidth = active || node.pinned ? 2 : 1.25;
+      context.strokeStyle = active ? palette.node : palette.label;
+      context.stroke();
+      context.font = `12px ${font}`;
+      context.lineWidth = 4;
+      context.strokeStyle = palette.background;
       context.strokeText(node.title, node.x + 12, node.y + 4);
-      context.fillStyle = label;
+      context.fillStyle = palette.label;
       context.fillText(node.title, node.x + 12, node.y + 4);
     }
     context.restore();

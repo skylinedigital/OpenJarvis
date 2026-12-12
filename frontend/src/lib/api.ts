@@ -204,6 +204,42 @@ export async function logoutOwner(): Promise<void> {
   });
 }
 
+export async function fetchUiTheme(): Promise<unknown> {
+  const response = await apiFetch('/v1/ui/theme');
+  if (!response.ok) throw new Error(`Theme load failed: ${response.status}`);
+  return response.json();
+}
+
+export async function saveUiTheme(config: unknown): Promise<void> {
+  const response = await apiFetch('/v1/ui/theme', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  });
+  if (!response.ok) throw new Error(`Theme save failed: ${response.status}`);
+}
+
+export async function deleteUiTheme(): Promise<unknown> {
+  const response = await apiFetch('/v1/ui/theme', { method: 'DELETE' });
+  if (!response.ok) throw new Error(`Theme reset failed: ${response.status}`);
+  return response.json();
+}
+
+export interface KnowledgeGraphSnapshot {
+  nodes: { id: string; type: string; label: string }[];
+  edges: { source: string; target: string; label: string }[];
+}
+
+export async function fetchKnowledgeGraph(): Promise<KnowledgeGraphSnapshot> {
+  const response = await apiFetch('/v1/memory/graph');
+  if (!response.ok) throw new Error(`Knowledge graph failed: ${response.status}`);
+  const data = await response.json() as Partial<KnowledgeGraphSnapshot>;
+  return {
+    nodes: Array.isArray(data.nodes) ? data.nodes : [],
+    edges: Array.isArray(data.edges) ? data.edges : [],
+  };
+}
+
 export interface CloudProviderInfo {
   id: string;
   label: string;

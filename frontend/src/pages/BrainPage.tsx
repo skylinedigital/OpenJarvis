@@ -28,13 +28,13 @@ const TYPES = ['note', 'venture', 'agent', 'decision', 'person', 'memory', 'find
 type Mode = 'editor' | 'split' | 'preview' | 'graph';
 
 const TYPE_COLOR: Record<string, string> = {
-  note: '#71717a',
-  venture: '#0891b2',
-  agent: '#8b5cf6',
-  decision: '#f59e0b',
-  person: '#16a34a',
-  memory: '#6366f1',
-  finding: '#dc2626',
+  note: 'var(--oj-text-muted)',
+  venture: 'var(--oj-accent)',
+  agent: 'var(--color-accent-purple)',
+  decision: 'var(--color-warning)',
+  person: 'var(--color-success)',
+  memory: 'var(--oj-accent)',
+  finding: 'var(--color-error)',
 };
 
 export function BrainPage() {
@@ -178,7 +178,7 @@ export function BrainPage() {
   const stats = graph?.stats ?? summary?.counts;
 
   return (
-    <div className="flex h-full min-h-0" style={{ color: 'var(--color-text)' }}>
+    <div className="flex h-full min-h-0" style={{ color: 'var(--oj-text)', background: 'var(--oj-bg)' }}>
       <aside
         className="w-[240px] shrink-0 flex flex-col min-h-0"
         style={{ borderRight: '1px solid var(--color-border)', background: 'var(--color-bg-secondary)' }}

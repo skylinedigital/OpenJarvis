@@ -1,0 +1,23 @@
+import {
+  BarChart3,
+  Bot,
+  Brain,
+  Database,
+  MessageSquare,
+  Radar,
+  Rocket,
+  ScrollText,
+  Settings,
+} from 'lucide-react';
+
+export const PRIMARY_NAV = [
+  { path: '/', icon: MessageSquare, label: 'Chat' },
+  { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
+  { path: '/data-sources', icon: Database, label: 'Data Sources' },
+  { path: '/agents', icon: Bot, label: 'Agents' },
+  { path: '/argus', icon: Radar, label: 'Argus' },
+  { path: '/brain', icon: Brain, label: 'Brain' },
+  { path: '/logs', icon: ScrollText, label: 'Logs' },
+  { path: '/settings', icon: Settings, label: 'Settings' },
+  { path: '/get-started', icon: Rocket, label: 'Get Started' },
+];

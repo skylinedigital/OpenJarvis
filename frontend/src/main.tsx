@@ -5,26 +5,13 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
+import { ThemeProvider } from './components/ThemeStudio/ThemeProvider';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
+import { applyTheme, readCachedTheme } from './lib/theme';
 import './index.css';
 
-function applyTheme() {
-  try {
-    const raw = localStorage.getItem('openjarvis-settings');
-    const settings = raw ? JSON.parse(raw) : {};
-    const theme = settings.theme || 'system';
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-    } else if (theme === 'light') {
-      document.documentElement.classList.add('light');
-      document.documentElement.classList.remove('dark');
-    }
-  } catch { /* use system default */ }
-}
-
-applyTheme();
+applyTheme(readCachedTheme());
 
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).
@@ -38,7 +25,9 @@ initApiBase().finally(() => {
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          <App />
+          <ThemeProvider>
+            <App />
+          </ThemeProvider>
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

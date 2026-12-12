@@ -309,6 +309,57 @@ class KnowledgeGraphMemory:
         row = self._conn.execute("SELECT COUNT(*) FROM relations").fetchone()
         return row[0] if row else 0
 
+    def snapshot(
+        self,
+        *,
+        entity_limit: int = 80,
+        relation_limit: int = 160,
+    ) -> Dict[str, Any]:
+        """Return labels and edges for the Brain canvas.
+
+        Property blobs are omitted so document text stored on an entity
+        is not copied into the UI payload.
+        """
+        entity_limit = max(1, min(int(entity_limit), 120))
+        relation_limit = max(0, min(int(relation_limit), 240))
+        rows = self._conn.execute(
+            "SELECT entity_id, entity_type, name FROM entities "
+            "ORDER BY created_at DESC LIMIT ?",
+            (entity_limit,),
+        ).fetchall()
+        nodes: List[Dict[str, str]] = []
+        ids: List[str] = []
+        for entity_id, entity_type, name in rows:
+            ids.append(entity_id)
+            label = name or entity_id
+            nodes.append(
+                {
+                    "id": entity_id,
+                    "type": entity_type,
+                    "label": label[:80],
+                }
+            )
+        edges: List[Dict[str, str]] = []
+        if ids:
+            placeholders = ",".join("?" * len(ids))
+            query = (
+                "SELECT source_id, target_id, relation_type FROM relations "
+                f"WHERE source_id IN ({placeholders}) "
+                f"AND target_id IN ({placeholders}) LIMIT ?"
+            )
+            edge_rows = self._conn.execute(
+                query, (*ids, *ids, relation_limit)
+            ).fetchall()
+            for source_id, target_id, relation_type in edge_rows:
+                edges.append(
+                    {
+                        "source": source_id,
+                        "target": target_id,
+                        "label": (relation_type or "")[:40],
+                    }
+                )
+        return {"nodes": nodes, "edges": edges}
+
     def close(self) -> None:
         self._conn.close()
 

@@ -6,9 +6,6 @@ import {
   Database,
   Info,
   Check,
-  Sun,
-  Moon,
-  Monitor,
   Download,
   Upload,
   Trash2,
@@ -18,8 +15,9 @@ import {
   Brain,
   RefreshCw,
 } from 'lucide-react';
+import { ThemeStudioPanel } from '../components/ThemeStudio/ThemeStudio';
 import { useHostedMode } from '../lib/hosted';
-import { useAppStore, type ThemeMode } from '../lib/store';
+import { useAppStore } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -281,12 +279,6 @@ export function MemoryStatusRow({
   );
 }
 
-const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
-  { value: 'system', label: 'System', icon: Monitor },
-];
-
 export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
   const hosted = useHostedMode();
@@ -298,6 +290,7 @@ export function SettingsPage() {
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'appearance' | 'preferences'>('appearance');
 
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
   const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'available' | 'latest'>('idle');
@@ -475,35 +468,39 @@ export function SettingsPage() {
             )}
           </div>
           <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-            App preferences — appearance, model defaults, keyboard shortcuts, and data management.
+            Appearance, model defaults, keyboard shortcuts, and data management.
           </p>
         </header>
 
+        <div role="tablist" aria-label="Settings sections" className="flex gap-1 p-0.5 mb-4" style={{ background: 'var(--color-bg-secondary)', borderRadius: 'var(--oj-radius-md)' }}>
+          {(['appearance', 'preferences'] as const).map((id) => {
+            const active = settingsTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSettingsTab(id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer"
+                style={{
+                  borderRadius: 'var(--oj-radius-sm)',
+                  border: 'none',
+                  background: active ? 'var(--color-surface)' : 'transparent',
+                  color: active ? 'var(--color-text)' : 'var(--color-text-tertiary)',
+                }}
+              >
+                {id === 'appearance' && <Palette size={14} />}
+                {id === 'appearance' ? 'Appearance' : 'Preferences'}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex flex-col gap-4">
-          {/* Appearance */}
+          <div role="tabpanel" hidden={settingsTab !== 'appearance'}>
           <Section title="Appearance">
-            <SettingRow label="Theme" description="Choose how OpenJarvis looks">
-              <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
-                {themeOptions.map((opt) => {
-                  const isActive = settings.theme === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      onClick={() => { updateSettings({ theme: opt.value }); showSaved(); }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
-                      style={{
-                        background: isActive ? 'var(--color-surface)' : 'transparent',
-                        color: isActive ? 'var(--color-text)' : 'var(--color-text-tertiary)',
-                        boxShadow: isActive ? 'var(--shadow-sm)' : 'none',
-                      }}
-                    >
-                      <opt.icon size={14} />
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </SettingRow>
+            <ThemeStudioPanel />
             <SettingRow label="Font size">
               <select
                 value={settings.fontSize}
@@ -542,6 +539,8 @@ export function SettingsPage() {
               </select>
             </SettingRow>
           </Section>
+          </div>
+          <div role="tabpanel" hidden={settingsTab !== 'preferences'} className="flex flex-col gap-4">
 
           {/* Connection */}
           <Section title="Connection">
@@ -1015,6 +1014,7 @@ export function SettingsPage() {
               </div>
             </div>
           </Section>
+          </div>
         </div>
       </div>
     </div>
