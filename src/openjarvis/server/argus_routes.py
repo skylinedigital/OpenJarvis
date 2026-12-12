@@ -13,7 +13,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from openjarvis.server.argus_runner import ArgusRunner, BudgetExceeded
+from openjarvis.server.argus_runner import (
+    ArgusRunner,
+    BudgetExceeded,
+    checklist_template_catalog,
+    resolve_checklist,
+)
 from openjarvis.server.argus_store import get_argus_store
 
 logger = logging.getLogger(__name__)
@@ -41,6 +46,13 @@ async def _json_object(request: Request) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="JSON object required")
     return payload
+
+
+def _public_agent(agent: dict[str, Any]) -> dict[str, Any]:
+    """Attach the checklist a run would use when the agent has none saved."""
+    published = dict(agent)
+    published["effective_checklist"] = resolve_checklist(agent, None)
+    return published
 
 
 def _as_bool(value: Any) -> bool:
@@ -75,7 +87,8 @@ async def argus_import(request: Request) -> dict[str, Any]:
 @router.get("/agents")
 async def list_agents() -> dict[str, Any]:
     """Return every imported agent, including model and approval settings."""
-    return {"agents": get_argus_store().list_agents()}
+    agents = get_argus_store().list_agents()
+    return {"agents": [_public_agent(agent) for agent in agents]}
 
 
 @router.get("/agents/{agent_id}")
@@ -83,7 +96,7 @@ async def get_agent(agent_id: str) -> dict[str, Any]:
     agent = get_argus_store().get_agent(agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="Agent not found")
-    return agent
+    return _public_agent(agent)
 
 
 @router.patch("/agents/{agent_id}")
@@ -91,9 +104,11 @@ async def patch_agent(agent_id: str, request: Request) -> dict[str, Any]:
     """Update model, fallback, cadence, spend cap, prompt, or gates."""
     updates = await _json_object(request)
     try:
-        return get_argus_store().update_agent(agent_id, updates)
+        return _public_agent(get_argus_store().update_agent(agent_id, updates))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Agent not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/agents/{agent_id}/run")
@@ -236,6 +251,129 @@ async def patch_finding(finding_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Finding not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _agent_ids(payload: dict[str, Any]) -> list[str]:
+    raw = payload.get("agent_ids") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise HTTPException(status_code=400, detail="agent_ids must be a list")
+    return [str(item) for item in raw if str(item).strip()]
+
+
+def _scope_from_body(payload: dict[str, Any]) -> dict[str, Any]:
+    scope = payload.get("scope")
+    if scope is None:
+        scope = {"mode": "assigned"}
+    if not isinstance(scope, dict):
+        raise HTTPException(status_code=400, detail="scope must be an object")
+    return scope
+
+
+@router.get("/checklist-templates")
+async def list_checklist_templates() -> dict[str, Any]:
+    """Role-based checklist presets. No private prompts are included."""
+    return {"templates": checklist_template_catalog()}
+
+
+@router.post("/batches/estimate")
+async def estimate_batch(request: Request) -> dict[str, Any]:
+    """Price a batch before any task is created."""
+    payload = await _json_object(request)
+    try:
+        return _runner().estimate_batch(
+            _agent_ids(payload),
+            _scope_from_body(payload),
+            max_tasks=payload.get("max_tasks"),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Agent not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/batches")
+async def create_batch(request: Request) -> dict[str, Any]:
+    """Launch a manual batch. Allowed while autonomy is off."""
+    payload = await _json_object(request)
+    custom = payload.get("custom_checklist") if "custom_checklist" in payload else None
+    try:
+        return _runner().launch_batch(
+            agent_ids=_agent_ids(payload),
+            scope=_scope_from_body(payload),
+            name=str(payload.get("name") or ""),
+            custom_checklist=custom,
+            max_concurrency=payload.get("max_concurrency"),
+            max_tasks=payload.get("max_tasks"),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Agent not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/batches")
+async def list_batches(
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    """Recent batch runs with progress counters."""
+    store = get_argus_store()
+    batches = []
+    for batch in store.list_batches(limit=limit):
+        batches.append(
+            {
+                **batch,
+                "tasks": store.list_tasks(batch_id=batch["id"], limit=100),
+                "checklist_summary": store.checklist_summary(batch["id"]),
+            }
+        )
+    return {"batches": batches}
+
+
+@router.get("/batches/{batch_id}")
+async def get_batch(batch_id: str) -> dict[str, Any]:
+    """Batch detail, its tasks, checklist counts, and spend."""
+    store = get_argus_store()
+    batch = store.get_batch(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    tasks = store.list_tasks(batch_id=batch_id, limit=500)
+    return {
+        **batch,
+        "tasks": tasks,
+        "checklist_summary": store.checklist_summary(batch_id),
+        "spend": {
+            "estimated_cost_usd": batch["estimated_cost_usd"],
+            "actual_cost_usd": batch["actual_cost_usd"],
+        },
+    }
+
+
+@router.post("/batches/{batch_id}/cancel")
+async def cancel_batch(batch_id: str) -> dict[str, Any]:
+    """Cancel tasks in a batch that have not started."""
+    try:
+        return _runner().cancel_batch(batch_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Batch not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/tasks/{task_id}/trace")
+async def task_trace(task_id: str) -> dict[str, Any]:
+    """Thinking steps, checklist results, and findings for one task."""
+    store = get_argus_store()
+    task = store.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {
+        "task": task,
+        "thinking_steps": store.list_run_steps(task_id),
+        "checklist_results": store.list_checklist_results(task_id),
+        "findings": store.list_findings(task_id=task_id, limit=100),
+    }
 
 
 @router.get("/settings")
