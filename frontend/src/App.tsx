@@ -10,6 +10,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { ArgusPage } from './pages/ArgusPage';
+import { CosPage } from './pages/CosPage';
 import { BrainPage } from './pages/BrainPage';
 import { NeuralPage } from './pages/NeuralPage';
 import { LoginPage } from './pages/LoginPage';
@@ -219,6 +220,7 @@ export default function App() {
             <Route path="get-started" element={<GetStartedPage />} />
             <Route path="data-sources" element={<DataSourcesPage />} />
             <Route path="agents" element={<AgentsPage />} />
+            <Route path="cos" element={<CosPage />} />
             <Route path="argus" element={<ArgusPage />} />
             <Route path="brain" element={<BrainPage />} />
             <Route path="neural" element={<NeuralPage />} />

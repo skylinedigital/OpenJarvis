@@ -1333,8 +1333,10 @@ def include_all_routes(app) -> None:
         router as approval_router,  # noqa: PLC0415
     )
     from openjarvis.server.argus_routes import register_argus_routes
+    from openjarvis.server.cos_routes import register_cos_routes
 
     register_argus_routes(app)
+    register_cos_routes(app)
     app.include_router(approval_router)
     app.include_router(agents_router)
     app.include_router(memory_router)
