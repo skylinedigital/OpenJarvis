@@ -124,7 +124,15 @@ case "$ARCHIVE_TYPE" in
         fi
         ;;
     zip)
-        unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        # Windows ARM Git Bash has tar (bsdtar) and not unzip.
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -q "$ARCHIVE_FILE" -d "$OLLAMA_TMP_DIR"
+        elif command -v tar >/dev/null 2>&1; then
+            tar -xf "$ARCHIVE_FILE" -C "$OLLAMA_TMP_DIR"
+        else
+            echo "Need unzip or tar to extract the Ollama archive"
+            exit 1
+        fi
         ;;
 esac
 
