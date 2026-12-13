@@ -54,8 +54,7 @@ def require_guardrail_confirmation(headers: object) -> None:
         raise HTTPException(
             status_code=403,
             detail=(
-                "This change requires "
-                "X-OpenJarvis-Confirm: confirm-guardrail-change"
+                "This change requires X-OpenJarvis-Confirm: confirm-guardrail-change"
             ),
         )
     admin = os.environ.get("OPENJARVIS_ADMIN_KEY", "").strip()

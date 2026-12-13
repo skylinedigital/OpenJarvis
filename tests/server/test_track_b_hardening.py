@@ -194,9 +194,12 @@ class TestStepUp:
         app.add_middleware(AuthMiddleware, api_key="test-key")
         auth = {"Authorization": "Bearer test-key"}
         with TestClient(app) as client:
-            assert client.post(
-                "/v1/argus/import", json=sample_export(), headers=auth
-            ).status_code == 200
+            assert (
+                client.post(
+                    "/v1/argus/import", json=sample_export(), headers=auth
+                ).status_code
+                == 200
+            )
             denied = client.patch(
                 "/v1/argus/settings",
                 json={"autonomy_enabled": True},
