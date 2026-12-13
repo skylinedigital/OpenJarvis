@@ -2147,3 +2147,57 @@ class TestConfiguredModelOrdering:
         returned = [m["id"] for m in resp.json()["data"]]
         assert "not-installed" not in returned
         assert returned == self._MODELS
+
+    def test_default_model_env_leads_and_is_not_duplicated(self, monkeypatch):
+        """A configured cloud default stays first even when NIM lists something else."""
+        monkeypatch.setenv("DEFAULT_MODEL", "gemini-3.1-flash-lite")
+        monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+        for name in (
+            "GOOGLE_API_KEY",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENROUTER_API_KEY",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        engine = _make_engine(models=["bigcode/starcoder2-15b", "tiny-1b"])
+        engine.engine_id = "nim"
+        app = create_app(
+            engine,
+            "bigcode/starcoder2-15b",
+            config=_test_config(),
+        )
+
+        resp = TestClient(app).get("/v1/models")
+
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        ids = [item["id"] for item in data]
+        assert ids[0] == "gemini-3.1-flash-lite"
+        assert ids.count("gemini-3.1-flash-lite") == 1
+        assert data[0]["owned_by"] == "google"
+        assert "bigcode/starcoder2-15b" in ids
+        nim = next(item for item in data if item["id"] == "bigcode/starcoder2-15b")
+        assert nim["owned_by"] == "nim"
+        assert "gemini-3.1-pro-preview" in ids
+
+    @pytest.mark.parametrize("source", ["config", "state"])
+    def test_other_default_sources_also_lead(self, monkeypatch, source):
+        monkeypatch.delenv("DEFAULT_MODEL", raising=False)
+        engine = _make_engine(models=["bigcode/starcoder2-15b"])
+        engine.engine_id = "nim"
+        config = _test_config()
+        if source == "config":
+            config.intelligence.default_model = "claude-haiku-4-5"
+        app = create_app(engine, "bigcode/starcoder2-15b", config=config)
+        if source == "state":
+            app.state.default_model = "gpt-4o-mini"
+
+        resp = TestClient(app).get("/v1/models")
+
+        first = resp.json()["data"][0]
+        if source == "config":
+            assert first["id"] == "claude-haiku-4-5"
+            assert first["owned_by"] == "anthropic"
+        else:
+            assert first["id"] == "gpt-4o-mini"
+            assert first["owned_by"] == "openai"
