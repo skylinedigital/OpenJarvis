@@ -18,6 +18,7 @@ from openjarvis.server.auth_session import (
     session_token_from_cookie_header,
     verify_session,
 )
+from openjarvis.server.path_normalizer import normalize_http_path
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
         self._api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "")
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
+        # Collapse // and dot-segments before the auth decision so a path
+        # like //v1/secret cannot skip this middleware or the /v1 routes.
+        normalized = normalize_http_path(request.scope.get("path") or "/")
+        if normalized != request.scope.get("path"):
+            request.scope["path"] = normalized
+            request.scope["raw_path"] = normalized.encode("utf-8")
+            if hasattr(request, "_url"):
+                delattr(request, "_url")
         # Browser CORS preflights never carry Authorization, and rejecting
         # them here means they never reach CORSMiddleware to get
         # Access-Control-Allow-* headers, breaking cross-origin access

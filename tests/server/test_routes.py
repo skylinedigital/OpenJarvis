@@ -1656,8 +1656,11 @@ class TestModelsEndpoint:
         assert "Hello" in resp.text
         assert '"engine": "litellm"' in resp.text
 
-    def test_configured_nim_model_is_listed(self):
-        """Regression for #1226: NIM models (org/model) must reach the Web UI."""
+    def test_configured_nim_model_is_listed(self, monkeypatch):
+        """Regression for #1226: a keyed NIM still lists org/model ids."""
+        monkeypatch.setenv("NIM_API_KEY", "test-nim-key")
+        monkeypatch.delenv("NIM_HOST", raising=False)
+        monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
         model = "meta/llama-3.1-70b-instruct"
         engine = _make_engine(models=[model])
         engine.engine_id = "nim"
@@ -2152,6 +2155,8 @@ class TestConfiguredModelOrdering:
         """A configured cloud default stays first even when NIM lists something else."""
         monkeypatch.setenv("DEFAULT_MODEL", "gemini-3.1-flash-lite")
         monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+        monkeypatch.setenv("NVIDIA_API_KEY", "test-nvidia-key")
+        monkeypatch.delenv("NIM_HOST", raising=False)
         for name in (
             "GOOGLE_API_KEY",
             "OPENAI_API_KEY",

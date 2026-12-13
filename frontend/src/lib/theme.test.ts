@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import bootHtml from '../../index.html?raw';
+import bootScript from '../../public/theme-boot.js?raw';
 import {
   applyTheme,
   createThemeSaver,
@@ -155,7 +156,14 @@ describe('theme engine', () => {
   });
 
   it('boot script names every preset', () => {
-    for (const id of PRESET_IDS) expect(bootHtml).toContain(id);
-    expect(bootHtml).toContain('openjarvis-ui-theme');
+    expect(bootHtml).toContain('src="/theme-boot.js"');
+    const scripts = bootHtml.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? [];
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const tag of scripts) {
+      expect(tag).toMatch(/\bsrc="/);
+      expect(tag).toMatch(/<script\b[^>]*>\s*<\/script>/);
+    }
+    for (const id of PRESET_IDS) expect(bootScript).toContain(id);
+    expect(bootScript).toContain('openjarvis-ui-theme');
   });
 });

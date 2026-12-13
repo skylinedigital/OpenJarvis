@@ -11,18 +11,19 @@ from pydantic import BaseModel, Field
 from openjarvis.server.auth_middleware import _api_keys_match
 from openjarvis.server.auth_session import (
     COOKIE_NAME,
-    SESSION_MAX_AGE,
     client_address,
     cookie_mutation_allowed,
     hosted_session_secret,
     login_rate_limited,
     owner_passphrases,
     passphrase_matches,
+    session_max_age,
     session_secrets,
     sign_session,
     verify_session,
 )
 from openjarvis.server.hosted import hosted_mode
+from openjarvis.server.security_store import revoke_session
 
 router = APIRouter(tags=["auth"])
 
@@ -70,7 +71,7 @@ def _set_session_cookie(response: JSONResponse, token: str) -> None:
     response.set_cookie(
         COOKIE_NAME,
         token,
-        max_age=SESSION_MAX_AGE,
+        max_age=session_max_age(),
         httponly=True,
         secure=True,
         samesite="lax",
@@ -105,8 +106,11 @@ async def login(body: LoginRequest, request: Request) -> JSONResponse:
 
 @router.post("/auth/logout")
 async def logout(request: Request) -> JSONResponse:
-    """Clear the owner session cookie."""
+    """Clear the owner session cookie and revoke it server-side."""
     _require_origin(request)
+    token = request.cookies.get(COOKIE_NAME, "")
+    if token:
+        revoke_session(token)
     response = JSONResponse({"authenticated": False, "hosted": hosted_mode()})
     response.delete_cookie(
         COOKIE_NAME,

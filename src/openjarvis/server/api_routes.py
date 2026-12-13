@@ -58,6 +58,7 @@ class MemoryIndexRequest(BaseModel):
 class BudgetLimitsRequest(BaseModel):
     max_tokens_per_day: Optional[int] = None
     max_requests_per_hour: Optional[int] = None
+    daily_cap_usd: Optional[float] = None
 
 
 class FeedbackScoreRequest(BaseModel):
@@ -653,30 +654,55 @@ async def get_session(session_id: str, request: Request):
 
 budget_router = APIRouter(prefix="/v1/budget", tags=["budget"])
 
-_budget_limits: Dict[str, Any] = {
-    "max_tokens_per_day": None,
-    "max_requests_per_hour": None,
-}
-_budget_usage: Dict[str, int] = {
-    "tokens_today": 0,
-    "requests_this_hour": 0,
-}
-
 
 @budget_router.get("")
 async def get_budget(request: Request):
-    """Get current budget usage and limits."""
-    return {"limits": _budget_limits, "usage": _budget_usage}
+    """Get current budget usage and limits from the persistent ledger."""
+    from openjarvis.server.security_store import get_budget_state
+
+    state = get_budget_state()
+    return {"limits": state["limits"], "usage": state["usage"]}
 
 
 @budget_router.put("/limits")
 async def set_budget_limits(req: BudgetLimitsRequest, request: Request):
-    """Update budget limits."""
-    if req.max_tokens_per_day is not None:
-        _budget_limits["max_tokens_per_day"] = req.max_tokens_per_day
-    if req.max_requests_per_hour is not None:
-        _budget_limits["max_requests_per_hour"] = req.max_requests_per_hour
-    return {"status": "updated", "limits": _budget_limits}
+    """Update budget limits. ``daily_cap_usd`` cannot exceed the server ceiling.
+
+    Raising ``daily_cap_usd`` is a guardrail change and needs the step-up header.
+    """
+    from openjarvis.server.guardrail_confirm import (
+        is_raise,
+        require_guardrail_confirmation,
+    )
+    from openjarvis.server.security_store import (
+        exceeds_daily_ceiling,
+        get_budget_state,
+        max_daily_budget_usd,
+        update_budget_limits,
+    )
+
+    current = get_budget_state()["limits"]
+    if req.daily_cap_usd is not None and exceeds_daily_ceiling(req.daily_cap_usd):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "daily_cap_usd cannot exceed the server ceiling "
+                f"({max_daily_budget_usd()})"
+            ),
+        )
+    if req.daily_cap_usd is not None and is_raise(
+        req.daily_cap_usd, float(current["daily_cap_usd"])
+    ):
+        require_guardrail_confirmation(request.headers)
+    try:
+        state = update_budget_limits(
+            daily_cap_usd=req.daily_cap_usd,
+            max_tokens_per_day=req.max_tokens_per_day,
+            max_requests_per_hour=req.max_requests_per_hour,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "updated", "limits": state["limits"], "usage": state["usage"]}
 
 
 # ---- Prometheus metrics ----

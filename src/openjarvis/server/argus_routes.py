@@ -102,9 +102,40 @@ async def get_agent(agent_id: str) -> dict[str, Any]:
 @router.patch("/agents/{agent_id}")
 async def patch_agent(agent_id: str, request: Request) -> dict[str, Any]:
     """Update model, fallback, cadence, spend cap, prompt, or gates."""
+    from openjarvis.server.guardrail_confirm import (
+        is_falsey,
+        is_raise,
+        require_guardrail_confirmation,
+    )
+    from openjarvis.server.security_store import exceeds_daily_ceiling
+
     updates = await _json_object(request)
+    store = get_argus_store()
+    current = store.get_agent(agent_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    needs_confirm = False
+    if "requires_approval" in updates and is_falsey(updates.get("requires_approval")):
+        # Clearing an approval gate, including on FORGE and DISPATCH.
+        needs_confirm = True
+    if "max_daily_spend_usd" in updates:
+        try:
+            new_cap = float(updates["max_daily_spend_usd"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400, detail="max_daily_spend_usd must be a number"
+            ) from exc
+        if exceeds_daily_ceiling(new_cap):
+            raise HTTPException(
+                status_code=400,
+                detail="daily_cap_usd cannot exceed the server ceiling",
+            )
+        if is_raise(new_cap, float(current.get("max_daily_spend_usd") or 0)):
+            needs_confirm = True
+    if needs_confirm:
+        require_guardrail_confirmation(request.headers)
     try:
-        return _public_agent(get_argus_store().update_agent(agent_id, updates))
+        return _public_agent(store.update_agent(agent_id, updates))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Agent not found") from exc
     except ValueError as exc:
@@ -384,6 +415,53 @@ async def get_settings() -> dict[str, Any]:
 
 @router.patch("/settings")
 async def patch_settings(request: Request) -> dict[str, Any]:
-    """Toggle autonomy or update the global daily budget and tick limits."""
+    """Toggle autonomy or update the global daily budget and tick limits.
+
+    Turning autonomy on, or raising ``daily_cap_usd`` /
+    ``global_daily_budget_usd``, requires the step-up confirmation header.
+    """
+    from openjarvis.server.guardrail_confirm import (
+        is_raise,
+        is_truthy,
+        require_guardrail_confirmation,
+    )
+    from openjarvis.server.security_store import (
+        exceeds_daily_ceiling,
+        update_budget_limits,
+    )
+
     updates = await _json_object(request)
-    return get_argus_store().update_settings(updates)
+    store = get_argus_store()
+    current = store.list_settings()["values"]
+    needs_confirm = False
+    if "autonomy_enabled" in updates and is_truthy(updates.get("autonomy_enabled")):
+        needs_confirm = True
+    for key in ("daily_cap_usd", "global_daily_budget_usd"):
+        if key not in updates:
+            continue
+        try:
+            new_cap = float(updates[key])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400, detail=f"{key} must be a number"
+            ) from exc
+        if exceeds_daily_ceiling(new_cap):
+            raise HTTPException(
+                status_code=400,
+                detail="daily_cap_usd cannot exceed the server ceiling",
+            )
+        previous = current.get("global_daily_budget_usd")
+        if key == "daily_cap_usd":
+            from openjarvis.server.security_store import get_budget_state
+
+            previous = get_budget_state()["limits"]["daily_cap_usd"]
+        if is_raise(new_cap, float(previous or 0)):
+            needs_confirm = True
+    if needs_confirm:
+        require_guardrail_confirmation(request.headers)
+    if "daily_cap_usd" in updates:
+        try:
+            update_budget_limits(daily_cap_usd=float(updates["daily_cap_usd"]))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return store.update_settings(updates)

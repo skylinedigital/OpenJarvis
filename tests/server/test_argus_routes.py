@@ -116,7 +116,7 @@ def test_import_is_idempotent_and_models_stay_editable(client):
     settings = client.patch(
         "/v1/argus/settings",
         json={"autonomy_enabled": True, "global_daily_budget_usd": 8},
-        headers=_auth(),
+        headers=_auth({"X-OpenJarvis-Confirm": "confirm-guardrail-change"}),
     )
     assert settings.status_code == 200
     assert settings.json()["values"]["autonomy_enabled"] is True

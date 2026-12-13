@@ -11,17 +11,35 @@ import hashlib
 import hmac
 import os
 import secrets
-import threading
 import time
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 COOKIE_NAME = "oj_session"
-SESSION_MAX_AGE = 14 * 24 * 60 * 60
+_DEFAULT_SESSION_TTL_DAYS = 7
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
-_rate_lock = threading.Lock()
-_login_hits: dict[str, list[float]] = {}
+
+def session_max_age() -> int:
+    """Cookie and token lifetime in seconds.
+
+    ``OPENJARVIS_SESSION_TTL_DAYS`` overrides the default of 7 days.
+    """
+    raw = os.environ.get("OPENJARVIS_SESSION_TTL_DAYS", "").strip()
+    if not raw:
+        days = float(_DEFAULT_SESSION_TTL_DAYS)
+    else:
+        try:
+            days = float(raw)
+        except ValueError:
+            days = float(_DEFAULT_SESSION_TTL_DAYS)
+    if days <= 0:
+        days = float(_DEFAULT_SESSION_TTL_DAYS)
+    return max(60, int(days * 24 * 60 * 60))
+
+
+# Importers that still read the constant see the default lifetime.
+SESSION_MAX_AGE = _DEFAULT_SESSION_TTL_DAYS * 24 * 60 * 60
 
 
 def hosted_session_secret() -> str:
@@ -87,13 +105,18 @@ def sign_session(secret: str, *, now: float | None = None) -> str:
     if not secret:
         raise ValueError("empty session secret")
     current = int(time.time() if now is None else now)
-    payload = f"v1.{current + SESSION_MAX_AGE}"
+    expires_at = current + session_max_age()
+    payload = f"v1.{expires_at}"
     signature = hmac.new(
         secret.encode("utf-8"),
         payload.encode("ascii"),
         hashlib.sha256,
     ).hexdigest()
-    return f"{payload}.{signature}"
+    token = f"{payload}.{signature}"
+    from openjarvis.server.security_store import record_session
+
+    record_session(token, created_at=float(current), expires_at=float(expires_at))
+    return token
 
 
 def verify_session(
@@ -110,7 +133,7 @@ def verify_session(
         return False
     expiry = int(expiry_text)
     current = int(time.time() if now is None else now)
-    if expiry < current or expiry > current + SESSION_MAX_AGE + 120:
+    if expiry < current or expiry > current + session_max_age() + 120:
         return False
     payload = f"v1.{expiry_text}".encode("ascii")
     ok = False
@@ -123,7 +146,11 @@ def verify_session(
             hashlib.sha256,
         ).hexdigest()
         ok = hmac.compare_digest(expected, signature) or ok
-    return ok
+    if not ok:
+        return False
+    from openjarvis.server.security_store import session_is_active
+
+    return session_is_active(token, now=float(current))
 
 
 def session_token_from_cookie_header(header: str) -> str:
@@ -204,21 +231,17 @@ def login_rate_limited(
     limit: int = 8,
     window: float = 300.0,
 ) -> bool:
-    """Record a login attempt and return True when the caller is over budget."""
-    current = time.time() if now is None else now
-    with _rate_lock:
-        recent = [
-            stamp for stamp in _login_hits.get(key, []) if current - stamp < window
-        ]
-        if len(recent) >= limit:
-            _login_hits[key] = recent
-            return True
-        recent.append(current)
-        _login_hits[key] = recent
-        return False
+    """Record a login attempt and return True when the caller is over budget.
+
+    Counters live in SQLite, so a restart does not clear a lockout.
+    """
+    from openjarvis.server.security_store import login_attempt_limited
+
+    return login_attempt_limited(key, now=now, limit=limit, window=window)
 
 
 def reset_login_rate_limit() -> None:
-    """Test helper."""
-    with _rate_lock:
-        _login_hits.clear()
+    """Test helper. Clears the persistent failure table."""
+    from openjarvis.server.security_store import clear_auth_failures
+
+    clear_auth_failures()

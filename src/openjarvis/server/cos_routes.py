@@ -68,9 +68,31 @@ async def get_config() -> dict[str, Any]:
 
 @router.patch("/config")
 async def patch_config(request: Request) -> dict[str, Any]:
+    from openjarvis.server.guardrail_confirm import (
+        is_raise,
+        require_guardrail_confirmation,
+    )
+    from openjarvis.server.security_store import exceeds_daily_ceiling
+
     updates = await _json_object(request)
+    orchestrator = _orchestrator()
+    if "daily_budget_usd" in updates and updates.get("daily_budget_usd") is not None:
+        try:
+            new_cap = float(updates["daily_budget_usd"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400, detail="daily_budget_usd must be a number"
+            ) from exc
+        if exceeds_daily_ceiling(new_cap):
+            raise HTTPException(
+                status_code=400,
+                detail="daily_cap_usd cannot exceed the server ceiling",
+            )
+        current = float(orchestrator.get_config().get("daily_budget_usd") or 0)
+        if is_raise(new_cap, current):
+            require_guardrail_confirmation(request.headers)
     try:
-        return _orchestrator().update_config(updates)
+        return orchestrator.update_config(updates)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
