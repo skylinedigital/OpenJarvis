@@ -1613,10 +1613,12 @@ export function patchArgusAgent(
     checklist_json?: ArgusChecklistItem[];
     project_scope_json?: ArgusProjectScope;
   },
+  extraHeaders?: Record<string, string>,
 ): Promise<ArgusAgent> {
   return argusRequest<ArgusAgent>(`/v1/argus/agents/${agentId}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    headers: extraHeaders,
   });
 }
 
@@ -1671,10 +1673,12 @@ export function fetchArgusSettings(): Promise<ArgusSettings> {
 
 export function patchArgusSettings(
   updates: Partial<ArgusSettings['values']>,
+  extraHeaders?: Record<string, string>,
 ): Promise<ArgusSettings> {
   return argusRequest<ArgusSettings>('/v1/argus/settings', {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    headers: extraHeaders,
   });
 }
 
@@ -1989,10 +1993,14 @@ export function fetchCosConfig(): Promise<CosConfig> {
   return cosRequest<CosConfig>('/v1/cos/config');
 }
 
-export function patchCosConfig(updates: Partial<CosConfig>): Promise<CosConfig> {
+export function patchCosConfig(
+  updates: Partial<CosConfig>,
+  extraHeaders?: Record<string, string>,
+): Promise<CosConfig> {
   return cosRequest<CosConfig>('/v1/cos/config', {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    headers: extraHeaders,
   });
 }
 

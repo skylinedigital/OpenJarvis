@@ -115,6 +115,25 @@ class _Response:
         return self._payload
 
 
+class _Streamed:
+    """Context manager that yields the fake response body in chunks."""
+
+    def __init__(self, response: _Response) -> None:
+        self.status_code = response.status_code
+        self.headers = response.headers
+        self._text = response.text or ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def iter_bytes(self, chunk_size=65536):
+        if self._text:
+            yield self._text.encode("utf-8")
+
+
 class _Client:
     def __init__(self, *args, **kwargs):
         self.urls: list[str] = []
@@ -137,6 +156,11 @@ class _Client:
                 headers={"location": "https://127.0.0.1/secret.ics"},
             )
         return _Response(200, text=ICS_DOCUMENT)
+
+    def stream(self, method, url, headers=None):
+        """Streaming stand-in for the pinned ICS download."""
+        response = self.get(url, headers=headers)
+        return _Streamed(response)
 
 
 REMOTE_MEETINGS = [

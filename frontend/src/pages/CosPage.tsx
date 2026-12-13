@@ -14,6 +14,7 @@ import {
   rejectCosDecision,
   synthesizeCosDirective,
 } from '../lib/api';
+import { askGuardrailConfirmation } from '../lib/guardrail-confirm';
 import type {
   CosBrief,
   CosDecision,
@@ -848,10 +849,17 @@ export function CosPage() {
             setError('Model and daily budget are required');
             return;
           }
+          const raising = daily > summary.daily_budget_usd;
+          const headers = raising
+            ? askGuardrailConfirmation(
+                `Raise the daily budget to $${daily.toFixed(2)}? This confirms a guardrail change.`,
+              )
+            : undefined;
+          if (raising && !headers) return;
           void run('Settings saved', () => patchCosConfig({
             model: model.trim(),
             daily_budget_usd: daily,
-          }));
+          }, headers ?? undefined));
         }}
       />
     </>

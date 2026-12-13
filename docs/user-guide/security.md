@@ -16,6 +16,31 @@ Use the host scan before storing sensitive data on the machine. Use the data-bou
 
 See [Data Boundary Scan](data-boundary-scan.md) for the application config diagnostic and [BoundaryGuard](#guardrailsengine) below for runtime scanning.
 
+## Step-up guard for high-risk controls
+
+Turning autonomy on, clearing an approval gate (`requires_approval` set to false, including the FORGE and DISPATCH agents), or raising a daily spend cap is refused unless the request carries:
+
+```
+X-OpenJarvis-Confirm: confirm-guardrail-change
+```
+
+The web UI sends that header only after the operator accepts a confirmation dialog. Ordinary saves, and changes that lower a cap or turn autonomy off, do not send it.
+
+When `OPENJARVIS_ADMIN_KEY` is set on the server, those same requests must also send `X-OpenJarvis-Admin-Key`. The server compares the value in constant time. The key is a server secret and is not stored in the browser; API clients supply it themselves.
+
+`OPENJARVIS_MAX_DAILY_BUDGET_USD` (default `50`) is a hard ceiling. No API request can set `daily_cap_usd` above it. `POST /v1/chat/completions` estimates token spend and records it in the SQLite budget ledger, so chat usage counts against that daily cap across restarts. `PUT /v1/budget/limits` writes the same store.
+
+Related server controls, all persisted or applied on every response:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `OPENJARVIS_SESSION_TTL_DAYS` | `7` | Lifetime of a revocable session. Logout marks the hashed token revoked, and a later request with that cookie is `401`. |
+| `OPENJARVIS_RATE_LIMIT_RPM` | `120` | Per-client limit on `/v1/*`. Excess calls return `429` with `Retry-After`. |
+| `OPENJARVIS_MAX_BODY_BYTES` | `10485760` | Request body cap. Larger bodies return `413`. |
+| `OPENJARVIS_MAX_ICS_BYTES` | `5242880` | Stenno stops reading an ICS feed once the body exceeds this size. |
+
+Login failure counters live in the same SQLite database, so a lockout survives a restart.
+
 ---
 
 ## Overview

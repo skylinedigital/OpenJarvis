@@ -30,6 +30,7 @@ import {
   patchArgusSettings,
   runArgusAgent,
 } from '../lib/api';
+import { askGuardrailConfirmation } from '../lib/guardrail-confirm';
 import type {
   ArgusAgent,
   ArgusAssignment,
@@ -368,8 +369,14 @@ export function ArgusPage() {
           summary={summary}
           busy={busy}
           onToggle={(enabled) => {
+            const headers = enabled
+              ? askGuardrailConfirmation(
+                  'Turn autonomy on? Scheduled agents may act without a new approval. This confirms a guardrail change.',
+                )
+              : undefined;
+            if (enabled && !headers) return;
             void run(enabled ? 'Autonomy is on' : 'Autonomy is off', () => (
-              patchArgusSettings({ autonomy_enabled: enabled })
+              patchArgusSettings({ autonomy_enabled: enabled }, headers ?? undefined)
             ));
           }}
         />
@@ -505,11 +512,20 @@ export function ArgusPage() {
                         style={{ color: 'var(--color-text)' }}
                         onBlur={(event) => {
                           const value = Number(event.target.value);
-                          if (!Number.isNaN(value) && value !== agent.max_daily_spend_usd) {
-                            void run('Spend cap updated', () => (
-                              patchArgusAgent(agent.id, { max_daily_spend_usd: value })
-                            ));
+                          if (Number.isNaN(value) || value === agent.max_daily_spend_usd) return;
+                          const raising = value > agent.max_daily_spend_usd;
+                          const headers = raising
+                            ? askGuardrailConfirmation(
+                                `Raise the daily cap for ${agent.name} to $${value.toFixed(2)}? This confirms a guardrail change.`,
+                              )
+                            : undefined;
+                          if (raising && !headers) {
+                            event.target.value = String(agent.max_daily_spend_usd);
+                            return;
                           }
+                          void run('Spend cap updated', () => (
+                            patchArgusAgent(agent.id, { max_daily_spend_usd: value }, headers ?? undefined)
+                          ));
                         }}
                       />
                     </Field>

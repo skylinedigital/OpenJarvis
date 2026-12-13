@@ -315,6 +315,22 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 exc_info=True,
             )
 
+    # Reserve estimated token spend before the model call so chat usage
+    # counts against the persisted daily cap, including across restarts.
+    try:
+        from openjarvis.server.security_store import (
+            BudgetCapExceeded,
+            account_chat_usage,
+        )
+
+        account_chat_usage(
+            model=model or "",
+            messages=request_body.messages,
+            max_tokens=request_body.max_tokens,
+        )
+    except BudgetCapExceeded as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     if request_body.stream:
         # When the client passes `tools`, stream the model's raw
         # OpenAI-compat function-calling decision directly from the engine
@@ -1353,6 +1369,17 @@ async def list_models(request: Request) -> ModelListResponse:
     preferred = _preferred_default_model(request)
     if preferred and is_embed_only_model(preferred):
         preferred = ""
+
+    # A dead or unkeyed NIM host must not contribute its own models.
+    # An explicit default is still inserted first, below.
+    from openjarvis.server.nim_visibility import nim_listing_enabled
+
+    if not nim_listing_enabled():
+        model_ids = [
+            model_id
+            for model_id in model_ids
+            if _engine_key_for_model(engine, model_id) != "nim"
+        ]
 
     ordered: list[str] = []
     seen: set[str] = set()

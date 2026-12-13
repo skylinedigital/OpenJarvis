@@ -1,75 +1,108 @@
-"""Security middleware -- HTTP security headers and request guards."""
+"""Security middleware -- HTTP security headers on every response.
+
+The middleware is raw ASGI, not ``BaseHTTPMiddleware``, so it can sit outside
+authentication and rate limiting. ``401``, ``403``, ``429``, and ``500``
+responses pick up the same headers as a normal ``200``.
+
+OPTIONS preflight is left untouched so CORS answers stay valid.
+
+``script-src`` is ``'self'`` only: no ``unsafe-inline`` and no ``unsafe-eval``.
+``style-src`` keeps ``'unsafe-inline'`` because the shell paints a theme
+before the stylesheet loads. ``connect-src 'self'`` keeps API and websocket
+calls on this origin. ``media-src blob:`` lets synthesized speech play.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["SECURITY_HEADERS", "create_security_middleware"]
+__all__ = [
+    "SECURITY_HEADERS",
+    "SecurityHeadersMiddleware",
+    "create_security_middleware",
+]
 
+# microphone=(self): the chat UI records voice input from this same origin.
+# An empty allowlist blocked its own feature.
+_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "media-src 'self' blob:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
 
-def create_security_middleware() -> Any:
-    """Create a FastAPI middleware that adds security headers.
-
-    Returns a middleware class/callable, or None if FastAPI is not available.
-
-    Headers added:
-    - X-Content-Type-Options: nosniff
-    - X-Frame-Options: DENY
-    - X-XSS-Protection: 1; mode=block
-    - Strict-Transport-Security: max-age=31536000; includeSubDomains
-    - Referrer-Policy: strict-origin-when-cross-origin
-    - Permissions-Policy: camera=(), microphone=(), geolocation=()
-
-    OPTIONS requests are passed through without headers so that
-    CORS preflight is not blocked.
-    """
-    try:
-        from starlette.middleware.base import BaseHTTPMiddleware
-        from starlette.requests import Request
-        from starlette.responses import Response
-    except ImportError:
-        return None
-
-    class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next: Any) -> Response:
-            # Let CORS preflight requests pass through without
-            # security headers that would conflict with CORS.
-            if request.method == "OPTIONS":
-                return await call_next(request)
-
-            response = await call_next(request)
-            response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["X-Frame-Options"] = "DENY"
-            response.headers["X-XSS-Protection"] = "1; mode=block"
-            response.headers["Strict-Transport-Security"] = (
-                "max-age=31536000; includeSubDomains"
-            )
-            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-            # microphone=(self): the chat UI records voice input from this same
-            # origin. An empty allowlist blocked its own feature.
-            response.headers["Permissions-Policy"] = (
-                "camera=(), microphone=(self), geolocation=()"
-            )
-            # media-src blob: lets the UI play synthesized speech, which arrives
-            # as a blob URL; default-src alone refused it.
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-                "media-src 'self' blob:"
-            )
-            return response
-
-    return SecurityHeadersMiddleware
-
-
-# Also export the header values as constants for testing
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "X-XSS-Protection": "1; mode=block",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(self), geolocation=()",
-    "Content-Security-Policy": (
-        "default-src 'self' 'unsafe-inline' 'unsafe-eval'; media-src 'self' blob:"
-    ),
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
+    "Content-Security-Policy": _CSP,
 }
+
+_HEADER_BYTES = {
+    name.lower().encode("latin-1"): value.encode("latin-1")
+    for name, value in SECURITY_HEADERS.items()
+}
+
+
+class SecurityHeadersMiddleware:
+    """Attach :data:`SECURITY_HEADERS` to every HTTP response except OPTIONS."""
+
+    def __init__(self, app) -> None:  # noqa: ANN001
+        self.app = app
+
+    async def __call__(self, scope, receive, send):  # noqa: ANN001
+        if scope.get("type") != "http" or scope.get("method") == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def send_with_headers(message: dict) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                existing = [
+                    (key, value)
+                    for key, value in message.get("headers") or []
+                    if key.lower() not in _HEADER_BYTES
+                ]
+                existing.extend(_HEADER_BYTES.items())
+                message = {**message, "headers": existing}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            # Unhandled errors become a 500 outside the inner exception
+            # middleware. Emit that response here so it still carries the headers.
+            if started:
+                raise
+            body = b'{"detail":"Internal Server Error"}'
+            headers = [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                *_HEADER_BYTES.items(),
+            ]
+            await send(
+                {"type": "http.response.start", "status": 500, "headers": headers}
+            )
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+
+
+def create_security_middleware() -> Any:
+    """Return the security-header middleware, or None without Starlette."""
+    try:
+        import starlette  # noqa: F401
+    except ImportError:
+        return None
+    return SecurityHeadersMiddleware

@@ -541,22 +541,13 @@ def create_app(
     # Restore SendBlue channel bindings from database on startup
     _restore_sendblue_bindings(app)
 
-    # Add security headers middleware
-    try:
-        from openjarvis.server.middleware import create_security_middleware
-
-        middleware_cls = create_security_middleware()
-        if middleware_cls is not None:
-            app.add_middleware(middleware_cls)
-    except Exception as exc:
-        logger.debug("Security middleware init skipped: %s", exc)
-
     # Per-request user time zone for prompts (X-OpenJarvis-Timezone)
     from openjarvis.server.timezone_middleware import TimezoneMiddleware
 
     app.add_middleware(TimezoneMiddleware)
 
-    # API key authentication middleware
+    # API key authentication middleware. Path normalization also runs inside
+    # it, so a bare AuthMiddleware still cannot be skipped with //v1.
     if api_key:
         try:
             from openjarvis.server.auth_middleware import AuthMiddleware
@@ -565,10 +556,13 @@ def create_app(
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
 
-    # Register CORS last so it is the outermost middleware. In addition to
-    # handling preflights, this ensures browser clients can read 401 responses
-    # produced directly by AuthMiddleware instead of seeing an opaque CORS
-    # network error.
+    # Body cap and /v1 rate limit. Outside auth so floods are counted, and
+    # inside the header middleware so 413 and 429 still carry CSP.
+    from openjarvis.server.request_guard import RequestGuardMiddleware
+
+    app.add_middleware(RequestGuardMiddleware)
+
+    # CORS stays outside auth so browsers can read 401 responses.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_origins,
@@ -576,6 +570,22 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Normalize before auth, rate limiting, and routing.
+    from openjarvis.server.path_normalizer import PathNormalizationMiddleware
+
+    app.add_middleware(PathNormalizationMiddleware)
+
+    # Outermost user middleware: every status, including 401/403/429/500,
+    # receives the security headers. OPTIONS preflight is left unchanged.
+    try:
+        from openjarvis.server.middleware import create_security_middleware
+
+        middleware_cls = create_security_middleware()
+        if middleware_cls is not None:
+            app.add_middleware(middleware_cls)
+    except Exception as exc:
+        logger.debug("Security middleware init skipped: %s", exc)
 
     # Mount webhook routes (always — SendBlue may be configured dynamically)
     if webhook_config:

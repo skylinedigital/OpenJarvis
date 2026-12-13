@@ -16,7 +16,9 @@ import logging
 import os
 import re
 import socket
-from typing import Any
+import threading
+from contextlib import contextmanager
+from typing import Any, Iterator
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -59,8 +61,13 @@ _BLOCKED_HOSTS = {
     "metadata.google.internal",
 }
 _BLOCKED_SUFFIXES = (".localhost", ".localdomain", ".local", ".internal")
-_MAX_ICS_CHARS = 2_000_000
+_DEFAULT_MAX_ICS_BYTES = 5 * 1024 * 1024
 _REDIRECTS = {301, 302, 303, 307, 308}
+_ICS_HEADERS = {
+    "User-Agent": "OpenJarvis-Stenno/1.0",
+    "Accept": "text/calendar, text/plain",
+}
+_dns_lock = threading.Lock()
 
 
 def register_stenno_routes(app: Any) -> None:
@@ -121,34 +128,100 @@ def assert_public_https(url: str, *, resolve: bool = True) -> str:
     return url.strip()
 
 
-def fetch_ics_text(url: str) -> str:
-    """Download one ICS document, refusing private redirects."""
-    current = assert_public_https(url, resolve=True)
+def max_ics_bytes() -> int:
+    """Largest ICS body that will be kept. Default is 5 MB."""
+    raw = os.environ.get("OPENJARVIS_MAX_ICS_BYTES", "").strip()
+    if not raw:
+        return _DEFAULT_MAX_ICS_BYTES
     try:
-        with httpx.Client(timeout=20.0, follow_redirects=False) as client:
-            for _hop in range(4):
-                response = client.get(
-                    current,
-                    headers={
-                        "User-Agent": "OpenJarvis-Stenno/1.0",
-                        "Accept": "text/calendar, text/plain",
-                    },
-                )
-                if response.status_code in _REDIRECTS:
-                    location = response.headers.get("location")
-                    if not location:
-                        raise ValueError("ICS redirect is missing a location")
-                    current = assert_public_https(
-                        urljoin(current, location),
-                        resolve=True,
-                    )
-                    continue
-                if response.status_code >= 400:
-                    raise ValueError(f"ICS feed returned HTTP {response.status_code}")
-                text = response.text
-                if len(text) > _MAX_ICS_CHARS:
-                    raise ValueError("ICS feed is too large")
-                return text
+        value = int(raw)
+    except ValueError:
+        return _DEFAULT_MAX_ICS_BYTES
+    if value <= 0:
+        return _DEFAULT_MAX_ICS_BYTES
+    return value
+
+
+def _pin_target(url: str) -> tuple[str, str, str]:
+    """Resolve once and return ``(url, hostname, pinned public IP)``.
+
+    ``resolve=False`` still rejects literal private addresses. The single
+    ``getaddrinfo`` below is the lookup the connection is pinned to.
+    """
+    cleaned = assert_public_https(url, resolve=False)
+    parsed = urlparse(cleaned)
+    host = parsed.hostname or ""
+    port = parsed.port or 443
+    addresses = _host_addresses(host, port, resolve=True)
+    for ip in addresses:
+        if _is_blocked_ip(ip):
+            raise ValueError("URL resolves to a private or local address")
+    if not addresses:
+        raise ValueError("URL host could not be resolved")
+    return cleaned, host, addresses[0]
+
+
+@contextmanager
+def _pin_host_resolution(host: str, ip: str) -> Iterator[None]:
+    """Force later lookups of *host* to the IP already validated as public.
+
+    Holding the lock for the request keeps a concurrent fetch from swapping
+    the process-wide resolver underneath this connection.
+    """
+    original = socket.getaddrinfo
+    target = host.lower().rstrip(".")
+
+    def pinned(hostname: str, port: int, *args: Any, **kwargs: Any) -> Any:
+        name = (hostname or "").lower().rstrip(".")
+        if name == target:
+            return original(ip, port, *args, **kwargs)
+        return original(hostname, port, *args, **kwargs)
+
+    with _dns_lock:
+        socket.getaddrinfo = pinned
+        try:
+            yield
+        finally:
+            socket.getaddrinfo = original
+
+
+def _read_ics_body(response: httpx.Response) -> str:
+    """Stream the body and abort as soon as it passes the size cap."""
+    limit = max_ics_bytes()
+    total = 0
+    chunks: list[bytes] = []
+    for chunk in response.iter_bytes(chunk_size=65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("ICS feed is too large")
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def fetch_ics_text(url: str) -> str:
+    """Download one ICS document, pinning DNS and refusing private redirects."""
+    current = (url or "").strip()
+    try:
+        for _hop in range(4):
+            current, host, ip = _pin_target(current)
+            with _pin_host_resolution(host, ip):
+                with httpx.Client(timeout=20.0, follow_redirects=False) as client:
+                    with client.stream(
+                        "GET", current, headers=_ICS_HEADERS
+                    ) as response:
+                        if response.status_code in _REDIRECTS:
+                            location = response.headers.get("location")
+                            if not location:
+                                raise ValueError("ICS redirect is missing a location")
+                            current = urljoin(current, location)
+                            continue
+                        if response.status_code >= 400:
+                            raise ValueError(
+                                f"ICS feed returned HTTP {response.status_code}"
+                            )
+                        return _read_ics_body(response)
     except httpx.HTTPError as exc:
         raise ValueError("ICS fetch failed") from exc
     raise ValueError("ICS feed redirected too many times")
@@ -524,10 +597,10 @@ async def import_ics(request: Request) -> dict[str, Any]:
         text = str(payload.get("text") or payload.get("ics") or "")
     else:
         raw = await request.body()
-        if len(raw) > _MAX_ICS_CHARS:
+        if len(raw) > max_ics_bytes():
             raise HTTPException(status_code=400, detail="ICS file is too large")
         text = raw.decode("utf-8", errors="replace")
-    if len(text) > _MAX_ICS_CHARS:
+    if len(text.encode("utf-8")) > max_ics_bytes():
         raise HTTPException(status_code=400, detail="ICS file is too large")
     try:
         return _store().import_ics_document(text)
@@ -1292,8 +1365,20 @@ def _host_addresses(host: str, port: int, *, resolve: bool) -> list[str]:
 
 
 def _is_blocked_ip(ip: str) -> bool:
+    """True for loopback, private, link-local, multicast, and IPv6 ULA."""
     addr = ipaddress.ip_address(ip.split("%", 1)[0])
     mapped = getattr(addr, "ipv4_mapped", None)
     if mapped is not None:
         addr = mapped
-    return not addr.is_global
+    # ``is_global`` is True for some multicast addresses, so check it explicitly.
+    if (
+        addr.is_multicast
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_private
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    ):
+        return True
+    return False
