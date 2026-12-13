@@ -25,6 +25,7 @@ from openjarvis.server.auth_routes import router as auth_router
 from openjarvis.server.brain_routes import register_brain_routes
 from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
+from openjarvis.server.cos_routes import register_cos_routes
 from openjarvis.server.dashboard import dashboard_router
 from openjarvis.server.digest_routes import create_digest_router
 from openjarvis.server.neural_routes import register_neural_routes
@@ -529,6 +530,7 @@ def create_app(
     app.include_router(analytics_router)
     app.include_router(ui_theme_router)
     register_argus_routes(app)
+    register_cos_routes(app)
     register_brain_routes(app)
     register_neural_routes(app)
     register_stenno_routes(app)

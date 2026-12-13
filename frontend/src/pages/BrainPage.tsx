@@ -24,7 +24,7 @@ import {
 } from '../lib/brain-api';
 import { brainLinkTarget, wikilinksToMarkdown } from '../lib/brain-markdown';
 
-const FOLDERS = ['ventures', 'agents', 'decisions', 'argus', 'notes'] as const;
+const FOLDERS = ['ventures', 'agents', 'decisions', 'argus', 'cos', 'notes'] as const;
 const TYPES = ['note', 'venture', 'agent', 'decision', 'person', 'memory', 'finding'] as const;
 type Mode = 'editor' | 'split' | 'preview' | 'graph';
 

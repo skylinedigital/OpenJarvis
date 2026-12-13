@@ -1805,3 +1805,245 @@ export function cancelArgusBatch(batchId: string): Promise<ArgusBatch> {
 export function fetchArgusTrace(taskId: string): Promise<ArgusTaskTrace> {
   return argusRequest<ArgusTaskTrace>(`/v1/argus/tasks/${taskId}/trace`);
 }
+
+// ---------------------------------------------------------------------------
+// Master Chief of Staff
+// ---------------------------------------------------------------------------
+
+export interface CosRosterAgent {
+  id: string;
+  codename: string;
+  name: string;
+  role: string;
+  tier: string;
+  status: string;
+  is_enabled: boolean;
+  requires_approval: boolean;
+  active_batches: number;
+  open_p0: number;
+  open_p1: number;
+  open_p2: number;
+}
+
+export interface CosPlanStep {
+  step_index: number;
+  agent_id: string;
+  agent_codename: string;
+  scope_mode: string;
+  project_ids: string[];
+  categories: string[];
+  tags: string[];
+  checklist_override: string[];
+  rationale: string;
+  estimated_cost_usd: number;
+  task_count: number;
+  approval_gated_count: number;
+  batch_id?: string;
+}
+
+export interface CosChecklistResult {
+  item?: string;
+  result?: string;
+  label?: string;
+  status?: string;
+  note?: string;
+}
+
+export interface CosBatch {
+  id: string;
+  agent_id: string;
+  status: string;
+  scope_mode: string;
+  task_count: number;
+  approval_gated_count: number;
+  estimated_cost_usd: number;
+  actual_cost_usd: number;
+  checklist_summary: { pass?: number; warn?: number; fail?: number; pending?: number };
+  thinking: string;
+  progress: number;
+  counts: Record<string, number>;
+  items: Array<{
+    task_id: string;
+    project_id: string | null;
+    status: string;
+    requires_approval: boolean;
+    checklist_results: CosChecklistResult[];
+  }>;
+}
+
+export interface CosDirective {
+  id: string;
+  directive: string;
+  status: string;
+  reasoning: string;
+  plan: CosPlanStep[];
+  batch_ids: string[];
+  estimated_cost_usd: number;
+  actual_cost_usd: number;
+  executive_summary: string;
+  brain_note_path: string;
+  created_at: number;
+  updated_at: number;
+  completed_at: number | null;
+  batches: CosBatch[];
+}
+
+export interface CosDecision {
+  kind: string;
+  title: string;
+  detail?: string;
+  task_id?: string;
+  directive_id?: string;
+  agent_codename?: string;
+  agent_name?: string;
+  priority?: string;
+  estimated_cost_usd?: number;
+  status?: string;
+  scope?: string;
+}
+
+export interface CosBrief {
+  id: string;
+  title: string;
+  period: string;
+  summary_markdown: string;
+  top_priorities: Array<{
+    rank?: number;
+    priority?: string;
+    title?: string;
+    project_name?: string;
+    summary?: string;
+  }>;
+  decisions_needed: CosDecision[];
+  agent_health: CosRosterAgent[];
+  metrics: {
+    active_ventures?: number;
+    open_p0?: number;
+    open_p1?: number;
+    open_p2?: number;
+    checklist_pass?: number;
+    checklist_warn?: number;
+    checklist_fail?: number;
+    spend_usd?: number;
+    budget_usd?: number;
+    cross_project_patterns?: Array<{ category: string; open_findings: number }>;
+    source?: string;
+  };
+  brain_note_path: string;
+  created_at: number;
+}
+
+export interface CosSummary {
+  codename: string;
+  title: string;
+  model: string;
+  fallback_model: string;
+  status: string;
+  daily_budget_usd: number;
+  today_spend_usd: number;
+  brief_focus: string;
+  active_directives: number;
+  latest_brief: CosBrief | null;
+  pending_decisions: number;
+  argus: ArgusSummary;
+  roster: CosRosterAgent[];
+}
+
+export interface CosConfig {
+  codename: string;
+  title: string;
+  model: string;
+  fallback_model: string;
+  system_prompt: string;
+  daily_budget_usd: number;
+  brief_focus: string;
+  updated_at: number;
+}
+
+async function cosRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await apiFetch(path, { ...init, headers, credentials: 'include' });
+  if (!res.ok) {
+    let detail = `CoS request failed (${res.status})`;
+    try {
+      const data = await res.json() as { detail?: string };
+      if (data?.detail) detail = String(data.detail);
+    } catch {
+      // The body is not JSON. Keep the status-based message.
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function fetchCosSummary(): Promise<CosSummary> {
+  return cosRequest<CosSummary>('/v1/cos/summary');
+}
+
+export function fetchCosConfig(): Promise<CosConfig> {
+  return cosRequest<CosConfig>('/v1/cos/config');
+}
+
+export function patchCosConfig(updates: Partial<CosConfig>): Promise<CosConfig> {
+  return cosRequest<CosConfig>('/v1/cos/config', {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export function fetchCosDecisions(): Promise<CosDecision[]> {
+  return cosRequest<{ decisions: CosDecision[] }>('/v1/cos/decisions').then(
+    (data) => data.decisions,
+  );
+}
+
+export function approveCosDecision(taskId: string): Promise<ArgusTask> {
+  return cosRequest<ArgusTask>(`/v1/cos/decisions/${taskId}/approve`, { method: 'POST' });
+}
+
+export function rejectCosDecision(taskId: string): Promise<ArgusTask> {
+  return cosRequest<ArgusTask>(`/v1/cos/decisions/${taskId}/reject`, { method: 'POST' });
+}
+
+export function fetchCosBriefs(): Promise<CosBrief[]> {
+  return cosRequest<{ briefs: CosBrief[] }>('/v1/cos/briefs').then((data) => data.briefs);
+}
+
+export function generateCosBrief(): Promise<CosBrief> {
+  return cosRequest<CosBrief>('/v1/cos/briefs/generate', {
+    method: 'POST',
+    body: JSON.stringify({ period: 'on_demand' }),
+  });
+}
+
+export function fetchCosDirectives(): Promise<CosDirective[]> {
+  return cosRequest<{ directives: CosDirective[] }>('/v1/cos/directives').then(
+    (data) => data.directives,
+  );
+}
+
+export function createCosDirective(directive: string, autoExecute = false): Promise<CosDirective> {
+  return cosRequest<CosDirective>('/v1/cos/directives', {
+    method: 'POST',
+    body: JSON.stringify({ directive, auto_execute: autoExecute }),
+  });
+}
+
+export function executeCosDirective(directiveId: string): Promise<CosDirective> {
+  return cosRequest<CosDirective>(`/v1/cos/directives/${directiveId}/execute`, { method: 'POST' });
+}
+
+export function synthesizeCosDirective(directiveId: string): Promise<CosDirective> {
+  return cosRequest<CosDirective>(`/v1/cos/directives/${directiveId}/synthesize`, {
+    method: 'POST',
+  });
+}
+
+export function cancelCosDirective(directiveId: string): Promise<CosDirective> {
+  return cosRequest<CosDirective>(`/v1/cos/directives/${directiveId}/cancel`, { method: 'POST' });
+}

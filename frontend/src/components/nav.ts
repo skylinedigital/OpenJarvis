@@ -3,6 +3,7 @@ import {
   Bot,
   Brain,
   CalendarClock,
+  Crown,
   Database,
   MessageSquare,
   Network,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 
 export const PRIMARY_NAV = [
+  { path: '/cos', icon: Crown, label: 'Master CoS' },
   { path: '/', icon: MessageSquare, label: 'Chat' },
   { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
   { path: '/data-sources', icon: Database, label: 'Data Sources' },
